@@ -4,7 +4,9 @@
 
 ## 🌐 线上访问
 
-**正式地址**：[https://shujudaping.vercel.app](https://shujudaping.vercel.app)
+**腾讯云 EdgeOne 部署专线**（国内极速访问）：[https://shujudaping-fxla7xixoa.zh-cn.edgeone.cool/?eo_token=29916cdad01544f9c5ed8f2e3c20f7c8&eo_time=1772702707](https://shujudaping-fxla7xixoa.zh-cn.edgeone.cool/?eo_token=29916cdad01544f9c5ed8f2e3c20f7c8&eo_time=1772702707)
+
+**海外节点访问 (Vercel)**：[https://shujudaping.vercel.app](https://shujudaping.vercel.app)
 
 ## 📌 项目背景
 
@@ -27,16 +29,17 @@ npm install
 
 ### 2. 配置环境变量
 
-参照 `.env.example` 创建本地 `.env` 文件：
+项目运行必须配置以下环境变量。请参照 `.env.example` 创建本地 `.env` 文件：
 
 ```bash
 cp .env.example .env
 ```
 
-编辑 `.env`，填入你的 Supabase 配置：
-
+**必备环境变量清单**：
 ```env
+# Supabase 项目地址，从 Supabase Dashboard 获取
 VITE_SUPABASE_URL=https://your-project.supabase.co
+# Supabase 匿名密钥（Anon public key）
 VITE_SUPABASE_KEY=your_supabase_anon_key
 ```
 
@@ -62,13 +65,35 @@ npm run dev
 | `project_progress` | integer | 项目进度 0–100 |
 | `safety_days` | integer | 安全运行天数 |
 
-## 🛠️ 技术栈
+`route_daily_metrics` 表（线路明细）：支持动态扩展的 JSONB 架构。
 
-- **前端**：Vite + React 19 + TypeScript
-- **样式**：Tailwind CSS v4 + 赛博朋克深蓝主题
-- **图表**：Apache ECharts（双轴混合图 / 仪表盘）
-- **后端**：Supabase（PostgreSQL + Realtime WALRUS）
-- **部署**：Vercel（自动 CI/CD）
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `route_name` | text | 线路名称（如：湘潭-花石） |
+| `record_date` | date | 数据录入日期 |
+| `revenue` | numeric | 基础指标：营收 |
+| `passenger_count`| integer| 基础指标：人数 |
+| `custom_metrics` | jsonb | **动态指标集合**（无限横向扩展如：维修费、油耗等） |
+
+## 🛠️ 核心架构与技术栈 (SKILLS)
+
+本项目秉持“前端重展示、后端轻聚合”的现代 Serverless 架构：
+
+- **前端架构 (Frontend)**：
+  - `Vite` + `React 19`：极速构建与极致渲染性能。
+  - `TypeScript`：类型安全保障。
+  - `Tailwind CSS v4`：原子化 CSS，构建赛博朋克深蓝高品质 UI。
+  - `Lucide React`：高清矢量图标。
+- **数据可视化 (Data Visualization)**：
+  - `Apache ECharts`：动态渲染双轴混合对比图、仪表盘、进度环等。
+- **数据库与后端引擎 (BaaS)**：
+  - `Supabase` (基于 PostgreSQL)：提供强大的关系型与 JSONB 混合存储。
+  - `Supabase Realtime (WALRUS)`：毫秒级多端长连接**实时同步**（网页不刷新即刻更新）。
+  - `JSONB 动态建模`：无需后端介入的 Schema-Free 数据扩展（custom_metrics）。
+- **自动化部署与网络层 (Deployment & Network)**：
+  - `Vercel`：提供海外节点的 CI/CD 及极速托管。
+  - `Vercel SPA Routing`：通过 `vercel.json` 完美拦截 React-Router 客户端路由。
+  - `腾讯云 EdgeOne`：基于边缘计算的国内高速内容分发与安全拦截（现已上线）。
 
 ## 🔒 安全说明
 

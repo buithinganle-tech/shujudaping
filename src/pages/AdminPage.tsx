@@ -78,6 +78,9 @@ export default function AdminPage() {
     const [newRouteName, setNewRouteName] = useState('')
     // ── 自定义指标 ──
     const [customMetrics, setCustomMetrics] = useState<{ name: string; value: string }[]>([])
+    // ── 回显状态 ──
+    const [isExistingRecord, setIsExistingRecord] = useState(false)
+    const [isEchoLoading, setIsEchoLoading] = useState(false)
 
     // 加载已有线路列表
     useEffect(() => {
@@ -93,6 +96,70 @@ export default function AdminPage() {
         }
         fetchRoutes()
     }, [])
+
+    // ── 核心：选择线路+日期后自动回显已有数据 / 智能模板 ──
+    useEffect(() => {
+        const effectiveRoute = newRouteName.trim() || routeForm.route_name
+        if (!effectiveRoute || !routeForm.record_date) return
+
+        const echoFill = async () => {
+            setIsEchoLoading(true)
+
+            // 1️⃣ 尝试加载当天的记录
+            const { data: exact } = await supabase
+                .from('route_daily_metrics')
+                .select('*')
+                .eq('route_name', effectiveRoute)
+                .eq('record_date', routeForm.record_date)
+                .maybeSingle()
+
+            if (exact) {
+                // ✅ 找到已有记录 → 回填所有字段
+                setRouteForm(prev => ({
+                    ...prev,
+                    revenue: String(exact.revenue ?? ''),
+                    passenger_count: String(exact.passenger_count ?? ''),
+                    energy_cost: String(exact.energy_cost ?? ''),
+                    mileage: String(exact.mileage ?? ''),
+                }))
+                // 回填自定义指标
+                const cm = (exact as any).custom_metrics
+                if (cm && typeof cm === 'object' && Object.keys(cm).length > 0) {
+                    setCustomMetrics(Object.entries(cm).map(([name, value]) => ({ name, value: String(value) })))
+                } else {
+                    setCustomMetrics([])
+                }
+                setIsExistingRecord(true)
+            } else {
+                // ❌ 当天无数据 → 清空数值，但智能加载模板
+                setRouteForm(prev => ({
+                    ...prev,
+                    revenue: '', passenger_count: '', energy_cost: '', mileage: '',
+                }))
+                setIsExistingRecord(false)
+
+                // 2️⃣ 智能模板：从该线路最近一次的记录中提取自定义指标名称
+                const { data: latest } = await supabase
+                    .from('route_daily_metrics')
+                    .select('custom_metrics')
+                    .eq('route_name', effectiveRoute)
+                    .order('record_date', { ascending: false })
+                    .limit(1)
+                    .maybeSingle()
+
+                const latestCm = (latest as any)?.custom_metrics
+                if (latestCm && typeof latestCm === 'object' && Object.keys(latestCm).length > 0) {
+                    // 只复用指标名称，数值留空
+                    setCustomMetrics(Object.keys(latestCm).map(name => ({ name, value: '' })))
+                } else {
+                    setCustomMetrics([])
+                }
+            }
+            setIsEchoLoading(false)
+        }
+
+        echoFill()
+    }, [routeForm.route_name, routeForm.record_date, newRouteName])
 
     // ── 分公司提交 ──
     const handleBranchSubmit = async (e: React.FormEvent) => {
@@ -218,6 +285,21 @@ export default function AdminPage() {
                         <input type="date" name="record_date" value={routeForm.record_date} onChange={handleRouteChange}
                             className="bg-slate-900/60 border border-slate-700/60 rounded-lg px-4 py-3 text-white outline-none focus:border-cyan-500/70 transition-colors text-base" />
                     </div>
+
+                    {/* 状态提示条 */}
+                    {isEchoLoading ? (
+                        <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> 正在查询已有数据...
+                        </div>
+                    ) : isExistingRecord ? (
+                        <div className="flex items-center gap-2 bg-amber-500/10 border border-amber-500/20 text-amber-400 rounded-lg px-3 py-2 text-xs">
+                            <CheckCircle className="w-3.5 h-3.5 shrink-0" /> 已找到记录，修改后点击提交即可更新
+                        </div>
+                    ) : (
+                        <div className="flex items-center gap-2 text-xs text-slate-600 py-1">
+                            ⚪ 新记录（将创建）
+                        </div>
+                    )}
 
                     <div className="h-px bg-slate-700/40" />
 
