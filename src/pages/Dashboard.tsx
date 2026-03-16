@@ -7,19 +7,24 @@ import AddWidgetModal from '../components/AddWidgetModal';
 // ============================================================
 // 1. 硬核业务配置文件 (Persistent Config) — 刷新不复原
 // ============================================================
-const BUS_LINE_CONFIG = {
-    huashi: { name: '花石', nameEn: 'Huashi', seats: 18, fuelType: 'electric' as const, baseRevenue: 12000, lastYearFuel: 800 },
-    xiangxiang: { name: '湘乡', nameEn: 'Xiangxiang', seats: 18, fuelType: 'electric' as const, baseRevenue: 11000, lastYearFuel: 750 },
-    changsha: { name: '长沙', nameEn: 'Changsha', seats: 18, fuelType: 'diesel' as const, baseRevenue: 15000, lastYearFuel: null, isWarning: true },
-    qingshanqiao: { name: '青山桥', nameEn: 'Qingshanqiao', seats: 17, fuelType: 'electric' as const, baseRevenue: 9000, lastYearFuel: 600 },
-    huanghua: { name: '黄花机场', nameEn: 'Huanghua Airport', seats: 7, fuelType: 'diesel' as const, baseRevenue: 6000, lastYearFuel: null },
+export const BUS_LINE_CONFIG = {
+    huashi: { name: '花石', nameEn: 'Huashi', defaultSeats: 8, seatOptions: [8, 18] as readonly number[], trips: 3, fuelType: 'electric' as const, baseRevenue: 12000, lastYearFuel: 800, dailyEnergyCost: 120 },
+    xiangxiang: { name: '湘乡', nameEn: 'Xiangxiang', defaultSeats: 18, seatOptions: null, trips: 3, fuelType: 'electric' as const, baseRevenue: 11000, lastYearFuel: 750, dailyEnergyCost: 150 },
+    shigu: { name: '石鼓', nameEn: 'Shigu', defaultSeats: 13, seatOptions: [13, 16] as readonly number[], trips: 2, fuelType: 'diesel' as const, baseRevenue: 9000, lastYearFuel: null, dailyEnergyCost: 280 },
+    route201: { name: '201路', nameEn: 'Route 201', defaultSeats: 12, seatOptions: null, trips: 2, fuelType: 'electric' as const, baseRevenue: 8000, lastYearFuel: 600, dailyEnergyCost: 100 },
+    huanghua: { name: '黄花机场', nameEn: 'Huanghua Airport', defaultSeats: 6, seatOptions: null, trips: 2, fuelType: 'diesel' as const, baseRevenue: 6000, lastYearFuel: null, dailyEnergyCost: 350 },
 } as const;
 
-type RouteKey = keyof typeof BUS_LINE_CONFIG;
+export type RouteKey = keyof typeof BUS_LINE_CONFIG;
 
 // ============================================================
 // 类型定义
 // ============================================================
+interface OvertimeEntry {
+    seats: number;
+    trips: number;
+}
+
 interface RouteData {
     id: RouteKey;
     name: string;
@@ -34,43 +39,123 @@ interface RouteData {
     revenue: number;
     variance: number;
     isWarning: boolean;
+    trips: number;
+    vehicleCount: number;
+    totalCapacity: number;
+    needExpansion: boolean;
+    overtimeList: OvertimeEntry[];
+    overtimeTotalVehicles: number;
+    overtimeTotalSeats: number;
+    hasSubmitted: boolean;
 }
 
 // ============================================================
-// 从配置文件生成初始数据（含模拟实时值）
+// 读取填报端提交的记录（按日期筛选）
 // ============================================================
-function buildRoutesFromConfig(): RouteData[] {
+interface ConsoleRecord {
+    routeKey: RouteKey;
+    date: string;              // YYYY-MM-DD
+    passengerCount: number;
+    vehicleCount: number;
+    seats: number;
+    trips: number;
+    totalCapacity: number;
+    revenue: number;
+    energyCost: number;
+    loadRate: number;
+    overtimeList: OvertimeEntry[];
+    timestamp: string;
+}
+
+function getConsoleRecordsByDate(dateStr: string): Partial<Record<RouteKey, ConsoleRecord>> {
+    try {
+        const raw = localStorage.getItem('operation_console_records');
+        if (!raw) return {};
+        const all: ConsoleRecord[] = JSON.parse(raw);
+        const map: Partial<Record<RouteKey, ConsoleRecord>> = {};
+        for (const r of all) {
+            if (r.date === dateStr && !map[r.routeKey]) map[r.routeKey] = r;
+        }
+        return map;
+    } catch { return {}; }
+}
+
+export function toDateStr(d: Date): string {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// ============================================================
+// 从配置 + LocalStorage 填报数据生成展示数据
+// 1趟 = 来回，所有运力 ×2
+// ============================================================
+export function buildRoutesFromConfig(dateStr: string): RouteData[] {
+    const consoleRecords = getConsoleRecordsByDate(dateStr);
+
     return (Object.entries(BUS_LINE_CONFIG) as [RouteKey, typeof BUS_LINE_CONFIG[RouteKey]][]).map(([key, cfg]) => {
-        const isElectric = cfg.fuelType === 'electric';
-        // 模拟当前能耗：电车 200-500，油车 600-1200
-        const currentEnergy = isElectric
-            ? Math.round(200 + Math.random() * 300)
-            : Math.round(600 + Math.random() * 600);
-        // 模拟实时乘客
-        const realtimePassengers = Math.round(cfg.seats * (0.3 + Math.random() * 0.9));
-        const revenueTrend = cfg.baseRevenue > 10000 ? 1 : (Math.random() > 0.3 ? 1 : -1);
-        const revenue = revenueTrend > 0
-            ? Math.round(cfg.baseRevenue * (0.8 + Math.random() * 0.4) / 1000)
-            : -Math.round(cfg.baseRevenue * (0.05 + Math.random() * 0.1) / 100);
+        const submitted = consoleRecords[key];
+
+        if (submitted) {
+            const seats = submitted.seats;
+            const vehicleCount = submitted.vehicleCount;
+            const overtimeList = submitted.overtimeList || [];
+            const totalCapacity = submitted.totalCapacity;
+            const realtimePassengers = submitted.passengerCount;
+            const loadRate = totalCapacity > 0 ? realtimePassengers / totalCapacity : 0;
+            const usingSmallSeats = cfg.seatOptions && seats === cfg.seatOptions[0];
+            const otTotalVehicles = overtimeList.length;
+            const otTotalSeats = overtimeList.reduce((sum, e) => sum + e.seats * e.trips * 2, 0);
+            return {
+                id: key,
+                name: cfg.name,
+                nameEn: cfg.nameEn,
+                seats,
+                fuelType: cfg.fuelType,
+                baseRevenue: cfg.baseRevenue,
+                currentEnergy: submitted.energyCost,
+                lastYearFuel: cfg.lastYearFuel as number | null,
+                realtimePassengers,
+                revenueTrend: submitted.revenue >= cfg.baseRevenue * 0.9 ? 1 : -1,
+                revenue: Math.round(submitted.revenue / 1000),
+                variance: submitted.revenue > 0 ? -Math.round((1 - submitted.revenue / cfg.baseRevenue) * 100) : 0,
+                isWarning: false,
+                trips: cfg.trips,
+                vehicleCount,
+                totalCapacity,
+                needExpansion: loadRate > 0.95 && !!usingSmallSeats,
+                overtimeList,
+                overtimeTotalVehicles: otTotalVehicles,
+                overtimeTotalSeats: otTotalSeats,
+                hasSubmitted: true,
+            };
+        }
+
         return {
             id: key,
             name: cfg.name,
             nameEn: cfg.nameEn,
-            seats: cfg.seats,
+            seats: cfg.defaultSeats,
             fuelType: cfg.fuelType,
             baseRevenue: cfg.baseRevenue,
-            currentEnergy,
-            lastYearFuel: 'lastYearFuel' in cfg ? (cfg.lastYearFuel as number | null) : null,
-            realtimePassengers,
-            revenueTrend,
-            revenue,
-            variance: -(Math.random() * 15).toFixed(1) as unknown as number,
-            isWarning: ('isWarning' in cfg && cfg.isWarning) || false,
+            currentEnergy: 0,
+            lastYearFuel: cfg.lastYearFuel as number | null,
+            realtimePassengers: 0,
+            revenueTrend: 0,
+            revenue: 0,
+            variance: 0,
+            isWarning: false,
+            trips: cfg.trips,
+            vehicleCount: 0,
+            totalCapacity: 0,
+            needExpansion: false,
+            overtimeList: [],
+            overtimeTotalVehicles: 0,
+            overtimeTotalSeats: 0,
+            hasSubmitted: false,
         };
     });
 }
 
-const initialRoutesData: RouteData[] = buildRoutesFromConfig();
+const initialRoutesData: RouteData[] = buildRoutesFromConfig(toDateStr(new Date()));
 
 // ============================================================
 // 拟真模拟数据生成器（7D / 30D）
@@ -95,8 +180,8 @@ function generateTimeSeriesData(days: number) {
         const costCurrent: number[] = [];
         const costLastYear: number[] = [];
         const isElectric = cfg.fuelType === 'electric';
-        // 机场线波动大，自营线相对稳定
-        const volatility = key === 'huanghua' ? 0.35 : (key === 'changsha' ? 0.25 : 0.12);
+        // 机场线波动大，石鼓线中等，自营线相对稳定
+        const volatility = key === 'huanghua' ? 0.35 : (key === 'shigu' ? 0.25 : 0.12);
 
         for (let i = 0; i < days; i++) {
             // 营收：基准 ± 波动，周末(i%7==5||6)高20%
@@ -106,7 +191,7 @@ function generateTimeSeriesData(days: number) {
             rev.push(Math.round(revBase * (1 + (Math.random() - 0.5) * 2 * volatility)));
 
             // 实载率
-            const baseLoad = key === 'changsha' ? 0.35 : (key === 'huanghua' ? 0.65 : 0.7);
+            const baseLoad = key === 'shigu' ? 0.5 : (key === 'huanghua' ? 0.65 : 0.7);
             const loadVal = Math.min(1.2, baseLoad * (1 + (Math.random() - 0.5) * 2 * volatility) * weekendBonus);
             load.push(Math.round(loadVal * 100));
 
@@ -115,7 +200,7 @@ function generateTimeSeriesData(days: number) {
             costCurrent.push(Math.round(energyBase * (1 + (Math.random() - 0.5) * 2 * volatility * 0.6)));
 
             // 去年同期油耗 (所有线路去年都是油车)
-            const lastYearBase = cfg.lastYearFuel ?? (isElectric ? 800 : 1000);
+            const lastYearBase = (cfg.lastYearFuel as number | null) ?? (isElectric ? 800 : 1000);
             costLastYear.push(Math.round(lastYearBase * (1 + (Math.random() - 0.5) * 2 * 0.15)));
         }
         revenueData[cfg.name] = rev;
@@ -206,102 +291,87 @@ const HeaderCards = () => {
 };
 
 // ============================================================
-// 2. 矩阵路线卡片（升级版）
+// 2. 矩阵路线卡片（断舍离精简版 — 核心三层）
 // ============================================================
 const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isAdminMode: boolean; onNameChange: (id: RouteKey, newName: string) => void }) => {
-    const isRed = route.isWarning;
-    const borderGlow = isRed
-        ? 'border-red-500/40 shadow-[0_0_20px_rgba(239,68,68,0.15)] bg-red-950/10 hover:shadow-[0_0_30px_rgba(239,68,68,0.3)] hover:border-red-500/60'
+    const isExpansionWarning = route.needExpansion;
+    const borderGlow = isExpansionWarning
+        ? 'border-amber-500/40 shadow-[0_0_20px_rgba(251,191,36,0.15)] bg-amber-950/10 hover:shadow-[0_0_30px_rgba(251,191,36,0.3)] hover:border-amber-500/60'
         : 'border-white/10 bg-white/5 hover:border-blue-400/40 hover:shadow-[0_0_25px_rgba(59,130,246,0.25)]';
 
-    // 实载率
-    const loadRate = Math.round((route.realtimePassengers / route.seats) * 100);
+    const loadRate = route.totalCapacity > 0 ? Math.round((route.realtimePassengers / route.totalCapacity) * 100) : 0;
     const isOverload = loadRate > 100;
-
-    // 节省百分比
-    const savingsPercent = route.lastYearFuel
-        ? Math.round(((route.lastYearFuel - route.currentEnergy) / route.lastYearFuel) * 100)
-        : null;
-
     const fuelLabel = route.fuelType === 'electric' ? '电' : '油';
-    const fuelColor = route.fuelType === 'electric' ? 'text-emerald-400' : 'text-orange-400';
 
-    // 营收柱状图
-    const barOption = useMemo(() => ({
-        grid: { left: 0, right: 0, top: 10, bottom: 20 },
-        tooltip: {
-            show: true, trigger: 'axis',
-            backgroundColor: 'rgba(0,0,0,0.7)',
-            borderColor: 'rgba(255,255,255,0.1)',
-            textStyle: { color: '#fff', fontSize: 11 },
-            formatter: (params: any) => {
-                const p = params[0];
-                return `<span style="color:${p.color}">●</span> ${p.name}：<b>¥${(p.value * route.baseRevenue / 30).toFixed(0)}</b>`;
+    // 周维度营收柱状图 — 从 localStorage 读取本周 7 天真实数据
+    const weeklyBarOption = useMemo(() => {
+        const weekDays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+        const today = new Date();
+        const dayOfWeek = today.getDay(); // 0=Sun
+        const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+        const monday = new Date(today);
+        monday.setDate(today.getDate() + mondayOffset);
+
+        // 读取本周每天的营收
+        const weekData: (number | null)[] = [];
+        let hasAny = false;
+        try {
+            const raw = localStorage.getItem('operation_console_records');
+            const all: any[] = raw ? JSON.parse(raw) : [];
+            for (let i = 0; i < 7; i++) {
+                const d = new Date(monday);
+                d.setDate(monday.getDate() + i);
+                const ds = toDateStr(d);
+                const rec = all.find((r: any) => r.routeKey === route.id && r.date === ds);
+                if (rec) {
+                    weekData.push(rec.revenue);
+                    hasAny = true;
+                } else {
+                    weekData.push(null);
+                }
             }
-        },
-        animation: true, animationDuration: 1500, animationEasing: 'cubicOut',
-        xAxis: {
-            type: 'category',
-            data: ['Jan', 'Tue', 'May', 'Jul', 'Sat', 'Sep'],
-            axisLine: { show: false }, axisTick: { show: false },
-            axisLabel: { color: '#6b7280', fontSize: 10, interval: 0 },
-        },
-        yAxis: { type: 'value', show: false },
-        series: [{
-            type: 'bar',
-            data: isRed ? [14, 20, 16, 28, 22, 17] : [10, 20, 15, 30, 22, 18],
-            itemStyle: { color: isRed ? '#ef4444' : '#3b82f6', borderRadius: [2, 2, 0, 0] },
-            barWidth: '35%',
-            emphasis: { itemStyle: { shadowBlur: 10, shadowColor: isRed ? 'rgba(239,68,68,0.5)' : 'rgba(59,130,246,0.5)' } },
-        }],
-    }), [isRed, route.baseRevenue]);
+        } catch {
+            for (let i = 0; i < 7; i++) weekData.push(null);
+        }
 
-    // 能耗折线图
-    const lineOption = useMemo(() => ({
-        grid: { left: 0, right: 0, top: 10, bottom: 20 },
-        tooltip: {
-            show: true, trigger: 'axis',
-            backgroundColor: 'rgba(0,0,0,0.7)',
-            borderColor: 'rgba(255,255,255,0.1)',
-            textStyle: { color: '#fff', fontSize: 11 },
-            formatter: (params: any) => `能耗：<b>¥${params[0].value}</b>`
-        },
-        animation: true, animationDuration: 1500, animationEasing: 'cubicOut',
-        xAxis: {
-            type: 'category',
-            data: ['9:00', '12:00', '15:00', '15:30'],
-            axisLine: { show: false }, axisTick: { show: false },
-            axisLabel: { color: '#6b7280', fontSize: 10 },
-        },
-        yAxis: { type: 'value', show: false, min: 0, max: 1500 },
-        series: [{
-            type: 'line', smooth: true, symbol: 'circle', symbolSize: 4, showSymbol: false,
-            data: isRed ? [900, 1100, 800, 1260] : [route.currentEnergy * 0.6, route.currentEnergy * 1.1, route.currentEnergy * 0.8, route.currentEnergy],
-            itemStyle: { color: isRed ? '#ef4444' : '#059669' },
-            lineStyle: {
-                width: 3,
-                shadowColor: isRed ? 'rgba(239,68,68,0.6)' : 'rgba(5,150,105,0.6)',
-                shadowBlur: 8,
+        if (!hasAny) {
+            return null; // 无数据 → 不渲染图表
+        }
+
+        return {
+            grid: { left: 0, right: 0, top: 8, bottom: 22 },
+            tooltip: {
+                show: true, trigger: 'axis',
+                backgroundColor: 'rgba(0,0,0,0.75)',
+                borderColor: 'rgba(255,255,255,0.1)',
+                textStyle: { color: '#fff', fontSize: 11 },
+                formatter: (params: any) => {
+                    const p = params[0];
+                    return p.value != null
+                        ? `<span style="color:${p.color}">●</span> ${p.name}：<b>¥${p.value.toLocaleString()}</b>`
+                        : `${p.name}：暂无数据`;
+                }
             },
-            areaStyle: {
-                color: {
-                    type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-                    colorStops: [
-                        { offset: 0, color: isRed ? 'rgba(239,68,68,0.25)' : 'rgba(5,150,105,0.3)' },
-                        { offset: 1, color: isRed ? 'rgba(239,68,68,0)' : 'rgba(5,150,105,0)' },
-                    ],
-                },
+            animation: true, animationDuration: 1200, animationEasing: 'cubicOut',
+            xAxis: {
+                type: 'category',
+                data: weekDays,
+                axisLine: { show: false }, axisTick: { show: false },
+                axisLabel: { color: '#6b7280', fontSize: 9, interval: 0 },
             },
-            emphasis: { focus: 'series' },
-        }],
-    }), [isRed, route.currentEnergy]);
+            yAxis: { type: 'value', show: false },
+            series: [{
+                type: 'bar',
+                data: weekData,
+                itemStyle: { color: '#3b82f6', borderRadius: [3, 3, 0, 0] },
+                barWidth: '40%',
+                emphasis: { itemStyle: { shadowBlur: 10, shadowColor: 'rgba(59,130,246,0.5)' } },
+            }],
+        };
+    }, [route.id, route.hasSubmitted]);
 
     return (
-        <div className={`backdrop-blur-xl border rounded-2xl p-5 flex flex-col transition-all duration-300 relative h-full min-h-[440px] hover:scale-[1.02] cursor-pointer group ${borderGlow}`}>
-            {isRed && (
-                <div className="absolute inset-0 rounded-2xl bg-gradient-to-t from-red-500/10 to-transparent pointer-events-none animate-pulse"></div>
-            )}
-
+        <div className={`backdrop-blur-xl border rounded-2xl p-5 flex flex-col transition-all duration-300 relative h-full min-h-[380px] hover:scale-[1.02] cursor-pointer group ${borderGlow}`}>
             <div className="relative z-10 flex flex-col h-full">
                 {/* 卡片头部 */}
                 <div className="flex items-center justify-between mb-4">
@@ -309,11 +379,11 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
                         <input
                             type="text" value={route.name}
                             onChange={(e) => onNameChange(route.id, e.target.value)}
-                            className={`text-base font-medium bg-transparent border-b border-dashed border-gray-500 focus:outline-none focus:border-blue-400 ${isRed ? 'text-red-200' : 'text-gray-200'}`}
+                            className="text-base font-medium bg-transparent border-b border-dashed border-gray-500 focus:outline-none focus:border-blue-400 text-gray-200"
                             onClick={(e) => e.stopPropagation()}
                         />
                     ) : (
-                        <h3 className={`text-base font-medium ${isRed ? 'text-red-200' : 'text-gray-200'} truncate transition-colors group-hover:text-white`}>
+                        <h3 className="text-base font-medium text-gray-200 truncate transition-colors group-hover:text-white">
                             {route.name}
                         </h3>
                     )}
@@ -325,61 +395,77 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
                     </span>
                 </div>
 
-                {/* 营收趋势 */}
-                <div className="mb-4">
-                    <div className="flex justify-between items-center mb-1">
-                        <span className="text-gray-400 text-xs">营收趋势</span>
-                        <span className={`text-xs font-semibold ${route.revenueTrend > 0 ? 'text-emerald-400' : 'text-red-500'}`}>
-                            {route.revenueTrend > 0 ? '▲' : '▼'} ¥{(route.baseRevenue / 10000).toFixed(1)}万
-                        </span>
-                    </div>
-                    <ReactECharts option={barOption} style={{ height: '90px', width: '100%' }} />
-                </div>
-
-                {/* 能耗趋势 */}
-                <div className="mb-2 flex-1">
-                    <span className="text-gray-400 text-xs mb-1 block">实时能耗</span>
-                    <ReactECharts option={lineOption} style={{ height: '90px', width: '100%' }} />
-                </div>
-
-                {/* 能耗对比文字 */}
-                <div className={`text-[10px] leading-relaxed mb-4 px-1 py-1.5 rounded-lg bg-white/[0.03] border border-white/5 ${fuelColor}`}>
-                    <span className="text-gray-400">能耗：</span>
-                    <span className={fuelColor}>¥{route.currentEnergy}</span>
-                    <span className="text-gray-500"> ({fuelLabel})</span>
-                    {route.lastYearFuel !== null && (
-                        <>
-                            <span className="text-gray-600 mx-1">|</span>
-                            <span className="text-gray-400">去年同期：</span>
-                            <span className="text-orange-400">¥{route.lastYearFuel}</span>
-                            <span className="text-gray-500"> (油)</span>
-                            <span className="text-gray-600 mx-1">|</span>
-                            <span className="text-gray-400">节省：</span>
-                            <span className={savingsPercent! > 0 ? 'text-emerald-400' : 'text-red-400'}>
-                                {savingsPercent}%
-                            </span>
-                        </>
+                {/* 营收趋势（周维度中文） */}
+                <div className="mb-3">
+                    <span className="text-gray-500 text-[10px]">本周营收趋势</span>
+                    {weeklyBarOption ? (
+                        <ReactECharts option={weeklyBarOption} style={{ height: '80px', width: '100%' }} />
+                    ) : (
+                        <div className="h-[80px] flex items-center justify-center text-gray-700 text-[10px]">
+                            本周暂无营收数据
+                        </div>
                     )}
                 </div>
 
-                {/* 实载率 */}
-                <div className="mt-auto border-t border-white/5 pt-4">
-                    <div className="flex items-center text-xs text-gray-400 mb-3">
-                        实时在车 <span className="ml-2 font-mono text-gray-300">{route.realtimePassengers} / {route.seats} 座</span>
-                    </div>
-                    <div className="text-center">
-                        <div className={`text-[40px] leading-tight font-bold mb-0.5 ${isOverload
-                            ? 'text-amber-400 animate-pulse drop-shadow-[0_0_15px_rgba(251,191,36,0.6)]'
-                            : isRed
-                                ? 'text-red-500 drop-shadow-[0_0_10px_rgba(239,68,68,0.4)]'
-                                : 'text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.3)]'
-                            }`}>
-                            {loadRate}%
+                {/* ===== 核心三层 ===== */}
+                <div className="mt-auto border-t border-white/5 pt-4 flex-1 flex flex-col justify-end">
+                    {route.hasSubmitted ? (
+                        <>
+                            {/* 第一层：当日营收 */}
+                            <div className="text-center mb-3">
+                                <div className="text-[10px] text-gray-500 mb-1">当日总营收</div>
+                                <div className="text-2xl font-bold text-blue-300 font-mono drop-shadow-[0_0_8px_rgba(59,130,246,0.3)]">
+                                    ¥{(route.revenue * 1000).toLocaleString()}
+                                </div>
+                            </div>
+
+                            {/* 第二层：总人数 */}
+                            <div className="text-center mb-3">
+                                <div className="text-[10px] text-gray-500 mb-1">总人数</div>
+                                <div className="text-lg font-semibold text-gray-200 font-mono">
+                                    {route.realtimePassengers} <span className="text-xs text-gray-500 font-normal">人</span>
+                                </div>
+                                <div className="text-[10px] text-gray-600">
+                                    运力：{route.vehicleCount}台 / {route.totalCapacity}座
+                                </div>
+                            </div>
+
+                            {/* 加班标签 */}
+                            {route.overtimeTotalVehicles > 0 && (
+                                <div className="text-[10px] text-blue-300 bg-blue-500/10 border border-blue-500/20 rounded-lg px-2 py-1 mb-2 text-center">
+                                    加班：{route.overtimeTotalVehicles}台 (共{route.overtimeTotalSeats}座)
+                                </div>
+                            )}
+
+                            {/* 扩容预警 */}
+                            {isExpansionWarning && (
+                                <div className="text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2 py-1 mb-2 text-center animate-pulse">
+                                    ⚠ 实载率 &gt;95% · 建议扩容换大车
+                                </div>
+                            )}
+
+                            {/* 第三层：实载率 — 核心动效保留 */}
+                            <div className="text-center">
+                                <div className={`text-[40px] leading-tight font-bold mb-0.5 ${isOverload
+                                    ? 'text-amber-400 animate-pulse drop-shadow-[0_0_15px_rgba(251,191,36,0.6)]'
+                                    : isExpansionWarning
+                                        ? 'text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.3)]'
+                                        : 'text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.3)]'
+                                    }`}>
+                                    {loadRate}%
+                                </div>
+                                <div className={`text-xs ${isOverload ? 'text-amber-400/80' : 'text-gray-500'}`}>
+                                    实载率{isOverload && ' · 超员'}
+                                </div>
+                            </div>
+                        </>
+                    ) : (
+                        <div className="text-center py-6">
+                            <div className="text-gray-600 text-xs mb-2">暂无填报数据</div>
+                            <div className="text-3xl font-bold text-gray-700/50 mb-2">——</div>
+                            <div className="text-[10px] text-gray-600">请前往填报台录入</div>
                         </div>
-                        <div className={`text-xs ${isOverload ? 'text-amber-400/80' : isRed ? 'text-red-400/80' : 'text-gray-500'}`}>
-                            实载率{isOverload && ' · 超员'}
-                        </div>
-                    </div>
+                    )}
                 </div>
             </div>
         </div>
@@ -686,6 +772,18 @@ export default function Dashboard() {
     const [matrixTitle, setMatrixTitle] = useState("自营干线营收矩阵");
     const [routesData, setRoutesData] = useState<RouteData[]>(initialRoutesData);
     const [expandedDays, setExpandedDays] = useState<number | null>(null);
+
+    // 监听 localStorage 变更，自动重建 routesData
+    useEffect(() => {
+        const refresh = () => setRoutesData(buildRoutesFromConfig(toDateStr(new Date())));
+        window.addEventListener('storage', refresh);
+        // 自定义事件（同窗口触发）
+        window.addEventListener('console-data-updated', refresh);
+        return () => {
+            window.removeEventListener('storage', refresh);
+            window.removeEventListener('console-data-updated', refresh);
+        };
+    }, []);
 
     const handleRouteNameChange = useCallback((id: RouteKey, newName: string) => {
         setRoutesData(prev => prev.map(route => route.id === id ? { ...route, name: newName } : route));

@@ -1,6 +1,7 @@
 import { Routes, Route } from 'react-router-dom';
 import AdminPage from './pages/AdminPage';
 import Dashboard from './pages/Dashboard';
+import OperationConsole from './pages/OperationConsole';
 
 export interface CompanyMetric {
   id: string;
@@ -25,6 +26,7 @@ function App() {
   return (
     <Routes>
       <Route path="/admin" element={<AdminPage />} />
+      <Route path="/console" element={<OperationConsole />} />
       <Route path="/" element={<Dashboard />} />
     </Routes>
   );
