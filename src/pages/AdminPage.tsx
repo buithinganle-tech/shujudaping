@@ -82,6 +82,67 @@ export default function AdminPage() {
     const [isExistingRecord, setIsExistingRecord] = useState(false)
     const [isEchoLoading, setIsEchoLoading] = useState(false)
 
+    // ── 全局核心指标状态 ──
+    const [globalDate, setGlobalDate] = useState(today)
+    const globalStorageKey = `daily_summary_${globalDate}`
+    const [globalMetrics, setGlobalMetrics] = useState({
+        quarterlyTarget: '20000000',
+        todayRevenue: '',
+        todayPassengers: '',
+        boxOfficeRevenue: '',
+        boxOfficePassengers: '',
+        todayDispatch: ''
+    })
+    const [globalToast, setGlobalToast] = useState<'idle' | 'loading' | 'success'>('idle')
+
+    // 页面加载时自动从 LocalStorage 回显
+    useEffect(() => {
+        const stored = localStorage.getItem(globalStorageKey)
+        if (stored) {
+            try {
+                setGlobalMetrics(JSON.parse(stored))
+            } catch (e) {
+                console.error("Failed to parse daily summary", e)
+            }
+        } else {
+            setGlobalMetrics({
+                quarterlyTarget: '20000000',
+                todayRevenue: '',
+                todayPassengers: '',
+                boxOfficeRevenue: '',
+                boxOfficePassengers: '',
+                todayDispatch: ''
+            })
+        }
+    }, [globalStorageKey])
+
+    const handleGlobalChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const { name, value } = e.target
+        setGlobalMetrics(prev => ({ ...prev, [name]: value }))
+    }
+
+    const saveGlobalMetrics = () => {
+        setGlobalToast('loading')
+        localStorage.setItem(globalStorageKey, JSON.stringify(globalMetrics))
+        setTimeout(() => {
+            setGlobalToast('success')
+            setTimeout(() => setGlobalToast('idle'), 2000)
+        }, 500)
+    }
+
+    const resetGlobalMetrics = () => {
+        if (!window.confirm(`确定要清空 ${globalDate} 的全局核心指标吗？`)) return;
+        setGlobalMetrics({
+            quarterlyTarget: '20000000',
+            todayRevenue: '',
+            todayPassengers: '',
+            boxOfficeRevenue: '',
+            boxOfficePassengers: '',
+            todayDispatch: ''
+        })
+        localStorage.removeItem(globalStorageKey)
+    }
+
     // 加载已有线路列表
     useEffect(() => {
         const fetchRoutes = async () => {
@@ -245,6 +306,46 @@ export default function AdminPage() {
                         <h1 className="text-lg font-bold text-white">湘潭交运集团</h1>
                         <p className="text-xs text-slate-500 tracking-wider">数据填报端 · 各分公司使用</p>
                     </div>
+                </div>
+            </div>
+
+            {/* ════════ 全局核心指标填报区 ════════ */}
+            <div className="w-full max-w-3xl bg-slate-800/40 backdrop-blur-md rounded-2xl border border-slate-700/50 p-6 mb-6 shadow-xl">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-5">
+                    <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                        <BarChart2 className="w-5 h-5 text-cyan-400" /> 指标中心填报
+                    </h2>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                        <div className="flex items-center gap-2 bg-slate-900/40 p-1.5 rounded-lg border border-slate-700/50">
+                            <span className="text-xs text-slate-400 pl-2">正在编辑数据：</span>
+                            <input
+                                type="date"
+                                value={globalDate}
+                                onChange={(e) => setGlobalDate(e.target.value || today)}
+                                className="bg-slate-900/80 border border-slate-700/60 rounded-md px-3 py-1.5 text-sm font-medium text-cyan-400 text-center outline-none focus:border-cyan-500/70 shadow-[0_0_10px_rgba(6,182,212,0.1)] focus:shadow-[0_0_15px_rgba(6,182,212,0.3)] transition-all cursor-pointer"
+                            />
+                        </div>
+                        <button type="button" onClick={resetGlobalMetrics} className="text-xs text-slate-400 hover:text-rose-400 transition-colors flex items-center justify-center gap-1 bg-slate-800/50 px-3 py-2 rounded-lg shrink-0">
+                            <Trash2 className="w-3.5 h-3.5" /> 重置当日数据
+                        </button>
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-5">
+                    <InputField label="季度总目标" name="quarterlyTarget" value={globalMetrics.quarterlyTarget} onChange={handleGlobalChange} placeholder="如：20000000" unit="元" />
+                    <InputField label="今日总营收" name="todayRevenue" value={globalMetrics.todayRevenue} onChange={handleGlobalChange} placeholder="如：150000" unit="元" />
+                    <InputField label="今日总人数" name="todayPassengers" value={globalMetrics.todayPassengers} onChange={handleGlobalChange} placeholder="如：5200" unit="人" />
+                    <InputField label="当日票房营收" name="boxOfficeRevenue" value={globalMetrics.boxOfficeRevenue} onChange={handleGlobalChange} placeholder="如：85000" unit="元" />
+                    <InputField label="当日票房人数" name="boxOfficePassengers" value={globalMetrics.boxOfficePassengers} onChange={handleGlobalChange} placeholder="如：3100" unit="人" />
+                    <InputField label="今日总发班数" name="todayDispatch" value={globalMetrics.todayDispatch} onChange={handleGlobalChange} placeholder="如：120" unit="趟" />
+                </div>
+
+                <div className="mt-6 flex justify-end">
+                    <button type="button" onClick={saveGlobalMetrics} disabled={globalToast === 'loading'}
+                        className="flex items-center gap-2 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl transition-all duration-200 text-sm active:scale-95 shadow-lg shadow-cyan-900/20">
+                        {globalToast === 'loading' ? (<><Loader2 className="w-4 h-4 animate-spin" /> 保存中...</>) : globalToast === 'success' ? (<><CheckCircle className="w-4 h-4" /> 已存入本地</>) : (<><Send className="w-4 h-4" /> 保存全局指标</>)}
+                    </button>
                 </div>
             </div>
 

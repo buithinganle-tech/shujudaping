@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useCallback } from 'react';
+import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import { Home, Compass, Calendar, MessageSquare, PieChart, Settings, Lock, Unlock, Plus } from 'lucide-react';
 import ReactECharts from 'echarts-for-react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -84,6 +84,56 @@ export function toDateStr(d: Date): string {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function calculateDiff(todaySum: number, yesterdaySum: number): { diff: number; percent: number; isUp: boolean } {
+    const diff = todaySum - yesterdaySum;
+    const percent = yesterdaySum > 0 ? (diff / yesterdaySum) * 100 : 0;
+    return { diff, percent, isUp: diff >= 0 };
+}
+
+const AnimatedNumber = ({ value, prefix = '', suffix = '', duration = 1500 }: { value: number; prefix?: string; suffix?: string; duration?: number }) => {
+    const [displayValue, setDisplayValue] = useState(0);
+    const ref = useRef<number>(0);
+
+    useEffect(() => {
+        const startTime = Date.now();
+        const startValue = ref.current;
+        const endValue = value;
+
+        const animate = () => {
+            const now = Date.now();
+            const progress = Math.min((now - startTime) / duration, 1);
+            const easeOut = 1 - Math.pow(1 - progress, 3);
+            const current = Math.round(startValue + (endValue - startValue) * easeOut);
+            ref.current = current;
+            setDisplayValue(current);
+
+            if (progress < 1) {
+                requestAnimationFrame(animate);
+            }
+        };
+
+        requestAnimationFrame(animate);
+    }, [value, duration]);
+
+    return <span>{prefix}{displayValue.toLocaleString()}{suffix}</span>;
+};
+
+const DiffIndicator = ({ diff, percent, isUp }: { diff: number; percent: number; isUp: boolean }) => {
+    const colorClass = isUp ? 'text-emerald-400' : 'text-rose-400';
+    const arrow = isUp ? '↑' : '↓';
+    const absPercent = Math.abs(percent).toFixed(1);
+    const absDiff = Math.abs(diff).toLocaleString();
+
+    return (
+        <div className={`text-[11px] ${colorClass} font-medium flex items-center gap-1 mt-1`}>
+            <span>较昨日</span>
+            <span className="font-bold">{arrow}</span>
+            <span>{absPercent}%</span>
+            <span className="text-gray-500 font-normal">({absDiff}元)</span>
+        </div>
+    );
+};
+
 // ============================================================
 // 从配置 + LocalStorage 填报数据生成展示数据
 // 1趟 = 来回，所有运力 ×2
@@ -115,7 +165,7 @@ export function buildRoutesFromConfig(dateStr: string): RouteData[] {
                 lastYearFuel: cfg.lastYearFuel as number | null,
                 realtimePassengers,
                 revenueTrend: submitted.revenue >= cfg.baseRevenue * 0.9 ? 1 : -1,
-                revenue: Math.round(submitted.revenue / 1000),
+                revenue: submitted.revenue,
                 variance: submitted.revenue > 0 ? -Math.round((1 - submitted.revenue / cfg.baseRevenue) * 100) : 0,
                 isWarning: false,
                 trips: cfg.trips,
@@ -231,60 +281,564 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 // ============================================================
-// 1. 顶部数据卡片
+// 1. 顶部数据卡片 (4卡片布局)
 // ============================================================
 const HeaderCards = () => {
-    const pieOption = useMemo(() => ({
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const dayBeforeYesterday = new Date(today);
+    dayBeforeYesterday.setDate(dayBeforeYesterday.getDate() - 2);
+
+    const yesterdayStr = toDateStr(yesterday);
+    const dayBeforeYesterdayStr = toDateStr(dayBeforeYesterday);
+
+    const [globalMetrics, setGlobalMetrics] = useState({
+        quarterlyTarget: 20000000,
+        todayRevenue: 0,
+        todayPassengers: 0,
+        boxOfficeRevenue: 0,
+        boxOfficePassengers: 0,
+        todayDispatch: 0
+    });
+
+    const [dayBeforeGlobal, setDayBeforeGlobal] = useState({
+        todayRevenue: 0,
+        todayPassengers: 0,
+        boxOfficeRevenue: 0,
+        boxOfficePassengers: 0,
+        todayDispatch: 0
+    });
+
+    const [activeModal, setActiveModal] = useState<'revenue' | 'passengers' | 'boxOfficeRevenue' | 'boxOfficePassengers' | 'dispatch' | null>(null);
+
+    const fullMonthData = useMemo(() => {
+        if (!activeModal) return null;
+
+        const d = new Date();
+        const year = d.getFullYear();
+        const month = d.getMonth();
+        const currentDate = d.getDate();
+
+        const dates: string[] = [];
+        const series1: number[] = [];
+        const series2: number[] = [];
+
+        for (let day = 1; day <= currentDate; day++) {
+            const dateObj = new Date(year, month, day);
+            const ds = toDateStr(dateObj);
+            dates.push(`${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
+
+            const raw = localStorage.getItem(`daily_summary_${ds}`);
+            let parsed = null;
+            if (raw) {
+                try { parsed = JSON.parse(raw); } catch { }
+            }
+
+            if (activeModal === 'revenue') {
+                series1.push(parsed ? (Number(parsed.todayRevenue) || 0) : 0);
+            } else if (activeModal === 'passengers') {
+                series1.push(parsed ? (Number(parsed.todayPassengers) || 0) : 0);
+            } else if (activeModal === 'boxOfficeRevenue') {
+                series1.push(parsed ? (Number(parsed.todayRevenue) || 0) : 0);
+                series2.push(parsed ? (Number(parsed.boxOfficeRevenue) || 0) : 0);
+            } else if (activeModal === 'boxOfficePassengers') {
+                series1.push(parsed ? (Number(parsed.todayPassengers) || 0) : 0);
+                series2.push(parsed ? (Number(parsed.boxOfficePassengers) || 0) : 0);
+            } else if (activeModal === 'dispatch') {
+                series1.push(parsed ? (Number(parsed.todayDispatch) || 0) : 0);
+            }
+        }
+
+        return { dates, series1, series2 };
+    }, [activeModal]);
+
+    const getModalChartOption = () => {
+        if (!activeModal || !fullMonthData) return {};
+
+        let colorMain = '#fbbf24';
+        let colorSub = '#fbbf24';
+        let nameMain = '';
+        let nameSub = '';
+        let type = 'line';
+        let unit = '';
+
+        if (activeModal === 'revenue') { colorMain = '#fbbf24'; nameMain = '总营收'; type = 'line'; unit = '元'; }
+        else if (activeModal === 'passengers') { colorMain = '#34d399'; nameMain = '总人数'; type = 'bar'; unit = '人'; }
+        else if (activeModal === 'dispatch') { colorMain = '#fb923c'; nameMain = '总发班数'; type = 'bar'; unit = '趟'; }
+        else if (activeModal === 'boxOfficeRevenue') { colorMain = '#fbbf24'; colorSub = '#a78bfa'; nameMain = '总营收'; nameSub = '票房营收'; type = 'line'; unit = '元'; }
+        else if (activeModal === 'boxOfficePassengers') { colorMain = '#34d399'; colorSub = '#22d3ee'; nameMain = '总人数'; nameSub = '票房人数'; type = 'bar'; unit = '人'; }
+
+        const series: any[] = [];
+        const markLine = {
+            data: [{ type: 'average', name: '平均值' }],
+            lineStyle: { color: 'rgba(255,255,255,0.3)', type: 'dashed' },
+            label: { formatter: 'Avg: {c}', color: '#fff', position: 'insideEndTop' }
+        };
+
+        if (type === 'line') {
+            series.push({
+                name: nameMain,
+                data: fullMonthData.series1,
+                type: 'line',
+                smooth: true,
+                symbol: 'circle',
+                symbolSize: 6,
+                itemStyle: { color: colorMain },
+                areaStyle: {
+                    color: {
+                        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+                        colorStops: [{ offset: 0, color: hexToRgba(colorMain, 0.4) }, { offset: 1, color: 'rgba(0,0,0,0)' }]
+                    }
+                },
+                markLine
+            });
+            if (activeModal === 'boxOfficeRevenue') {
+                series.push({
+                    name: nameSub,
+                    data: fullMonthData.series2,
+                    type: 'line',
+                    smooth: true,
+                    symbol: 'circle',
+                    symbolSize: 6,
+                    itemStyle: { color: colorSub },
+                    areaStyle: {
+                        color: {
+                            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+                            colorStops: [{ offset: 0, color: hexToRgba(colorSub, 0.4) }, { offset: 1, color: 'rgba(0,0,0,0)' }]
+                        }
+                    }
+                });
+            }
+        } else {
+            series.push({
+                name: nameMain,
+                data: fullMonthData.series1,
+                type: 'bar',
+                barWidth: '40%',
+                itemStyle: { color: colorMain, borderRadius: [4, 4, 0, 0] },
+                markLine
+            });
+            if (activeModal === 'boxOfficePassengers') {
+                series.push({
+                    name: nameSub,
+                    data: fullMonthData.series2,
+                    type: 'bar',
+                    barWidth: '40%',
+                    itemStyle: { color: colorSub, borderRadius: [4, 4, 0, 0] }
+                });
+            }
+        }
+
+        return {
+            backgroundColor: 'transparent',
+            tooltip: {
+                trigger: 'axis',
+                backgroundColor: 'rgba(15, 23, 42, 0.95)',
+                borderColor: 'rgba(255,255,255,0.1)',
+                textStyle: { color: '#fff' },
+                axisPointer: { type: 'shadow' },
+                formatter: (params: any) => {
+                    if (!params || !params.length) return '';
+                    let result = `<div style="font-weight:bold;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:4px;">${params[0].name}</div>`;
+                    params.forEach((p: any) => {
+                        const color = p.color?.colorStops ? p.color.colorStops[0].color : p.color;
+                        const marker = `<span style="display:inline-block;margin-right:6px;border-radius:50%;width:8px;height:8px;background-color:${color};"></span>`;
+                        result += `<div style="display:flex;justify-content:space-between;align-items:center;min-width:120px;margin-top:4px;">
+                                      <span>${marker}${p.seriesName}</span>
+                                      <span style="font-weight:bold;margin-left:12px;">${Number(p.value).toLocaleString()} <span style="font-size:10px;color:#9ca3af">${unit}</span></span>
+                                   </div>`;
+                    });
+                    return result;
+                }
+            },
+            legend: {
+                show: !!nameSub,
+                top: 0,
+                textStyle: { color: '#9ca3af' }
+            },
+            grid: { top: 40, bottom: 30, left: 50, right: 30 },
+            xAxis: {
+                type: 'category',
+                data: fullMonthData.dates,
+                axisLine: { lineStyle: { color: 'rgba(255,255,255,0.1)' } },
+                axisLabel: { color: '#9ca3af', fontSize: 11, interval: 0, rotate: 45 }
+            },
+            yAxis: {
+                type: 'value',
+                splitLine: { lineStyle: { color: 'rgba(255,255,255,0.05)' } },
+                axisLabel: { color: '#9ca3af', formatter: `{value}` }
+            },
+            series
+        };
+    };
+
+    useEffect(() => {
+        const storedYesterday = localStorage.getItem(`daily_summary_${yesterdayStr}`);
+        if (storedYesterday) {
+            try {
+                const parsed = JSON.parse(storedYesterday);
+                setGlobalMetrics({
+                    quarterlyTarget: Number(parsed.quarterlyTarget) || 20000000,
+                    todayRevenue: Number(parsed.todayRevenue) || 0,
+                    todayPassengers: Number(parsed.todayPassengers) || 0,
+                    boxOfficeRevenue: Number(parsed.boxOfficeRevenue) || 0,
+                    boxOfficePassengers: Number(parsed.boxOfficePassengers) || 0,
+                    todayDispatch: Number(parsed.todayDispatch) || 0
+                });
+            } catch (e) { }
+        } else {
+            // Reset if missing
+            setGlobalMetrics({ quarterlyTarget: 20000000, todayRevenue: 0, todayPassengers: 0, boxOfficeRevenue: 0, boxOfficePassengers: 0, todayDispatch: 0 });
+        }
+
+        const storedDayBefore = localStorage.getItem(`daily_summary_${dayBeforeYesterdayStr}`);
+        if (storedDayBefore) {
+            try {
+                const parsed = JSON.parse(storedDayBefore);
+                setDayBeforeGlobal({
+                    todayRevenue: Number(parsed.todayRevenue) || 0,
+                    todayPassengers: Number(parsed.todayPassengers) || 0,
+                    boxOfficeRevenue: Number(parsed.boxOfficeRevenue) || 0,
+                    boxOfficePassengers: Number(parsed.boxOfficePassengers) || 0,
+                    todayDispatch: Number(parsed.todayDispatch) || 0
+                });
+            } catch (e) { }
+        } else {
+            // Reset if missing
+            setDayBeforeGlobal({ todayRevenue: 0, todayPassengers: 0, boxOfficeRevenue: 0, boxOfficePassengers: 0, todayDispatch: 0 });
+        }
+    }, [yesterdayStr, dayBeforeYesterdayStr]);
+
+    const revenueDiff = calculateDiff(globalMetrics.todayRevenue, dayBeforeGlobal.todayRevenue);
+    const boxOfficeDiff = calculateDiff(globalMetrics.boxOfficeRevenue, dayBeforeGlobal.boxOfficeRevenue);
+    const tripsDiff = calculateDiff(globalMetrics.todayDispatch, dayBeforeGlobal.todayDispatch);
+
+    const currentProgress = globalMetrics.todayRevenue;
+    const target = globalMetrics.quarterlyTarget;
+    const progressPercent = target > 0 ? Math.round((currentProgress / target) * 100) : 0;
+    const remaining = Math.max(target - currentProgress, 0);
+    const remainingWan = (remaining / 10000).toFixed(1);
+
+    const sparklineData = useMemo(() => {
+        const today = new Date();
+        const rev: number[] = [];
+        const pax: number[] = [];
+        const boRev: number[] = [];
+        const boPax: number[] = [];
+        const dispatch: number[] = [];
+        const dates: string[] = [];
+
+        for (let i = 7; i >= 1; i--) {
+            const d = new Date(today);
+            d.setDate(d.getDate() - i);
+            const ds = toDateStr(d);
+            dates.push(`${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+
+            if (i === 1) {
+                rev.push(Number(globalMetrics.todayRevenue) || 0);
+                pax.push(Number(globalMetrics.todayPassengers) || 0);
+                boRev.push(Number(globalMetrics.boxOfficeRevenue) || 0);
+                boPax.push(Number(globalMetrics.boxOfficePassengers) || 0);
+                dispatch.push(Number(globalMetrics.todayDispatch) || 0);
+                continue;
+            }
+
+            const raw = localStorage.getItem(`daily_summary_${ds}`);
+            if (raw) {
+                try {
+                    const p = JSON.parse(raw);
+                    rev.push(Number(p.todayRevenue) || 0);
+                    pax.push(Number(p.todayPassengers) || 0);
+                    boRev.push(Number(p.boxOfficeRevenue) || 0);
+                    boPax.push(Number(p.boxOfficePassengers) || 0);
+                    dispatch.push(Number(p.todayDispatch) || 0);
+                } catch {
+                    rev.push(0); pax.push(0); boRev.push(0); boPax.push(0); dispatch.push(0);
+                }
+            } else {
+                rev.push(0); pax.push(0); boRev.push(0); boPax.push(0); dispatch.push(0);
+            }
+        }
+
+        return { rev, pax, boRev, boPax, dispatch, dates };
+    }, [globalMetrics]);
+
+    const createAreaSparkline = (data: number[], dates: string[], colorBase: string, colorRgba: string, unit: string) => ({
+        grid: { top: 2, bottom: 2, left: 0, right: 0 },
+        xAxis: { type: 'category', show: false, data: dates },
+        yAxis: { type: 'value', show: false },
         tooltip: {
             show: true,
-            backgroundColor: 'rgba(0,0,0,0.7)',
-            borderColor: 'rgba(255,255,255,0.1)',
-            textStyle: { color: '#fff' },
+            trigger: 'axis',
+            backgroundColor: 'rgba(15, 23, 42, 0.9)',
+            borderWidth: 0,
+            textStyle: { color: '#fff', fontSize: 10 },
+            padding: [4, 8],
+            formatter: (params: any) => {
+                if (!params.length) return '';
+                const p = params[0];
+                return `${p.name}<br/>
+                        <span style="display:inline-block;margin-right:4px;border-radius:10px;width:8px;height:8px;background-color:${colorBase};"></span>
+                        <span style="font-weight:bold">${p.value.toLocaleString()}</span> ${unit}`;
+            },
+            axisPointer: { type: 'line', lineStyle: { color: 'rgba(255,255,255,0.2)', width: 1 } }
         },
+        animation: true,
+        animationDuration: 1500,
+        animationEasing: 'cubicOut',
+        series: [{
+            data,
+            type: 'line',
+            smooth: true,
+            symbol: 'none',
+            lineStyle: { width: 2, color: colorBase, shadowColor: colorRgba, shadowBlur: 8 },
+            areaStyle: {
+                color: {
+                    type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+                    colorStops: [{ offset: 0, color: colorRgba }, { offset: 1, color: 'rgba(0,0,0,0)' }]
+                }
+            }
+        }]
+    });
+
+    const createBarSparkline = (data: number[], dates: string[], colorBase: string, unit: string) => ({
+        grid: { top: 2, bottom: 2, left: 10, right: 10 },
+        xAxis: { type: 'category', show: false, data: dates },
+        yAxis: { type: 'value', show: false },
+        tooltip: {
+            show: true,
+            trigger: 'axis',
+            backgroundColor: 'rgba(15, 23, 42, 0.9)',
+            borderWidth: 0,
+            textStyle: { color: '#fff', fontSize: 10 },
+            padding: [4, 8],
+            formatter: (params: any) => {
+                if (!params.length) return '';
+                const p = params[0];
+                return `${p.name}<br/>
+                        <span style="display:inline-block;margin-right:4px;border-radius:10px;width:8px;height:8px;background-color:${colorBase};"></span>
+                        <span style="font-weight:bold">${p.value.toLocaleString()}</span> ${unit}`;
+            },
+            axisPointer: { type: 'line', lineStyle: { color: 'rgba(255,255,255,0.2)', width: 1 } }
+        },
+        animation: true,
+        animationDuration: 1500,
+        animationEasing: 'cubicOut',
+        series: [{
+            data,
+            type: 'bar',
+            barWidth: '50%',
+            itemStyle: { color: colorBase, borderRadius: [2, 2, 0, 0] }
+        }]
+    });
+
+    const pieOption = useMemo(() => ({
+        tooltip: { show: false },
         series: [{
             type: 'pie',
-            radius: ['65%', '90%'],
+            radius: ['70%', '90%'],
+            center: ['50%', '50%'],
             avoidLabelOverlap: false,
-            label: { show: false },
+            z: 10,
+            label: {
+                show: true,
+                position: 'center',
+                formatter: () => `${progressPercent}%`,
+                fontSize: 28,
+                fontWeight: 'bold',
+                color: '#38bdf8',
+                textShadowColor: 'rgba(56, 189, 248, 0.5)',
+                textShadowBlur: 10,
+            },
             data: [
-                { value: 75, name: '已完成', itemStyle: { color: '#6ee7b7' } },
-                { value: 25, name: '剩余', itemStyle: { color: '#3b82f6' } },
+                { value: progressPercent, name: '已完成', itemStyle: { color: 'rgba(56, 189, 248, 0.01)' } },
+                { value: 100 - progressPercent, name: '剩余', itemStyle: { color: 'rgba(30, 41, 59, 0.8)' } },
             ],
             animation: true,
             animationDuration: 1500,
         }],
-    }), []);
+    }), [progressPercent]);
 
     return (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-            <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6 flex flex-row items-center gap-6 shadow-lg shadow-black/20 relative overflow-hidden">
-                <div className="w-20 h-20 shrink-0">
-                    <ReactECharts option={pieOption} style={{ height: '100%', width: '100%' }} />
-                </div>
-                <div className="flex-1">
-                    <div className="text-gray-300 text-sm mb-3 font-medium tracking-wide">季度目标进度 (20M)</div>
-                    <div className="text-xs text-blue-400 mb-1.5 font-medium">当前进度</div>
-                    <div className="h-1.5 bg-gray-700/50 rounded-full w-full mb-1">
-                        <div className="h-full bg-blue-500 w-[65%] rounded-full shadow-[0_0_8px_rgba(59,130,246,0.6)]"></div>
+        <>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 mb-3">
+                <div className="group bg-white/5 backdrop-blur-2xl border border-white/10 rounded-xl p-3 flex flex-row items-center gap-3 shadow-lg shadow-black/20 relative overflow-hidden hover:border-cyan-400/40 hover:shadow-[0_0_30px_rgba(56,189,248,0.2)] hover:-translate-y-0.5 transition-all duration-300">
+                    <div className="absolute inset-0 rounded-xl animate-pulse bg-gradient-to-r from-cyan-500/5 via-cyan-400/10 to-cyan-500/5 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                    <div className="w-14 h-14 shrink-0 relative">
+                        <ReactECharts option={pieOption} style={{ height: '56px', width: '56px' }} />
+                        <div className="absolute inset-0 rounded-full bg-gradient-to-r from-cyan-500/20 via-cyan-400/30 to-cyan-500/20 animate-pulse opacity-50"></div>
                     </div>
-                    <div className="text-[10px] text-gray-500 mt-1">达成预期 (20M)</div>
+                    <div className="flex-1 min-w-0">
+                        <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">季度营收目标进度</div>
+                        <div className="text-[9px] text-cyan-400 mb-1 font-medium">实时完成进度</div>
+                        <div className="h-1 bg-gray-800/60 rounded-full w-full mb-0.5 relative overflow-hidden">
+                            <div className="absolute inset-0 overflow-hidden">
+                                <div className="h-full bg-gradient-to-r from-cyan-500 via-cyan-400 to-cyan-500 rounded-full shadow-[0_0_8px_rgba(6,182,212,0.5)]" style={{ width: `${progressPercent}%` }}></div>
+                                <div className="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/30 to-transparent -translate-x-full animate-[shimmer_2s_infinite]"></div>
+                            </div>
+                        </div>
+                        <div className="text-[9px] text-gray-500">距目标还差：{remainingWan} 万</div>
+                    </div>
+                </div>
+
+                <div className="group bg-white/5 backdrop-blur-2xl border border-white/10 rounded-xl p-3 shadow-lg shadow-black/20 flex flex-col justify-center relative overflow-hidden hover:border-yellow-400/40 hover:shadow-[0_0_30px_rgba(251,191,36,0.2)] hover:-translate-y-0.5 transition-all duration-300">
+                    <div className="absolute -top-8 -right-8 w-24 h-24 bg-yellow-500/10 blur-[30px] rounded-full pointer-events-none transition-all group-hover:bg-yellow-500/25"></div>
+
+                    <div className="relative z-10 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors group-hover:bg-white/5" onClick={() => setActiveModal('revenue')}>
+                        <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">昨日总营收</div>
+                        <div className="text-3xl font-bold bg-gradient-to-b from-yellow-100 via-amber-300 to-yellow-600 bg-clip-text text-transparent drop-shadow-[0_0_12px_rgba(251,191,36,0.5)] relative z-10 leading-tight w-2/3 truncate pointer-events-none">
+                            ¥<AnimatedNumber value={globalMetrics.todayRevenue} />
+                        </div>
+                        <div className="absolute right-0 bottom-0 w-[45%] h-10 opacity-80 z-20 pointer-events-none">
+                            <ReactECharts option={createAreaSparkline(sparklineData.rev, sparklineData.dates, '#fbbf24', 'rgba(251,191,36,0.4)', '元')} style={{ height: '100%', width: '100%' }} />
+                        </div>
+                    </div>
+
+                    <div className="relative z-10 mt-1 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors" onClick={() => setActiveModal('passengers')}>
+                        <div className="text-gray-400 text-[10px] mt-1 mb-0">昨日总人数</div>
+                        <div className="text-lg font-bold text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.4)] leading-tight relative z-10 w-2/3 truncate pointer-events-none">
+                            <AnimatedNumber value={globalMetrics.todayPassengers} suffix=" 人" />
+                        </div>
+                        <div className="absolute right-0 bottom-0 w-[45%] h-8 opacity-80 z-20 pointer-events-none">
+                            <ReactECharts option={createBarSparkline(sparklineData.pax, sparklineData.dates, '#34d399', '人')} style={{ height: '100%', width: '100%' }} />
+                        </div>
+                    </div>
+                    <div className="absolute bottom-2 right-2 pointer-events-none z-30">
+                        <DiffIndicator diff={revenueDiff.diff} percent={revenueDiff.percent} isUp={revenueDiff.isUp} />
+                    </div>
+                </div>
+
+                <div className="group bg-white/5 backdrop-blur-2xl border border-white/10 rounded-xl p-3 shadow-lg shadow-black/20 flex flex-col justify-center relative overflow-hidden hover:border-violet-400/40 hover:shadow-[0_0_30px_rgba(167,139,250,0.2)] hover:-translate-y-0.5 transition-all duration-300">
+                    <div className="absolute -top-8 -right-8 w-24 h-24 bg-violet-500/10 blur-[30px] rounded-full pointer-events-none transition-all group-hover:bg-violet-500/25"></div>
+
+                    <div className="relative z-10 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors" onClick={() => setActiveModal('boxOfficeRevenue')}>
+                        <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">昨日票房营收</div>
+                        <div className="text-3xl font-bold bg-gradient-to-b from-violet-100 via-purple-300 to-violet-500 bg-clip-text text-transparent drop-shadow-[0_0_12px_rgba(167,139,250,0.5)] relative z-10 leading-tight w-2/3 truncate pointer-events-none">
+                            ¥<AnimatedNumber value={globalMetrics.boxOfficeRevenue} />
+                        </div>
+                        <div className="absolute right-0 bottom-0 w-[45%] h-10 opacity-80 z-20 pointer-events-none">
+                            <ReactECharts option={createAreaSparkline(sparklineData.boRev, sparklineData.dates, '#a78bfa', 'rgba(167,139,250,0.4)', '元')} style={{ height: '100%', width: '100%' }} />
+                        </div>
+                    </div>
+
+                    <div className="relative z-10 mt-1 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors" onClick={() => setActiveModal('boxOfficePassengers')}>
+                        <div className="text-gray-400 text-[10px] mt-1 mb-0">昨日票房人数</div>
+                        <div className="text-lg font-bold text-cyan-300 drop-shadow-[0_0_8px_rgba(34,211,238,0.4)] leading-tight relative z-10 w-2/3 truncate pointer-events-none">
+                            <AnimatedNumber value={globalMetrics.boxOfficePassengers} suffix=" 人" />
+                        </div>
+                        <div className="absolute right-0 bottom-0 w-[45%] h-8 opacity-80 z-20 pointer-events-none">
+                            <ReactECharts option={createBarSparkline(sparklineData.boPax, sparklineData.dates, '#22d3ee', '人')} style={{ height: '100%', width: '100%' }} />
+                        </div>
+                    </div>
+                    <div className="absolute bottom-2 right-2 pointer-events-none z-30">
+                        <DiffIndicator diff={boxOfficeDiff.diff} percent={boxOfficeDiff.percent} isUp={boxOfficeDiff.isUp} />
+                    </div>
+                </div>
+
+                <div className="group bg-white/5 backdrop-blur-2xl border border-white/10 rounded-xl p-3 shadow-lg shadow-black/20 flex flex-col justify-center relative overflow-hidden hover:border-orange-400/40 hover:shadow-[0_0_30px_rgba(251,146,60,0.2)] hover:-translate-y-0.5 transition-all duration-300">
+                    <div className="absolute -top-8 -right-8 w-24 h-24 bg-orange-500/10 blur-[30px] rounded-full pointer-events-none transition-all group-hover:bg-orange-500/25"></div>
+
+                    <div className="relative z-10 flex-1 flex flex-col justify-center w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors group-hover:bg-white/5" onClick={() => setActiveModal('dispatch')}>
+                        <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">昨日总发班数</div>
+                        <div className="text-4xl font-bold text-orange-300 drop-shadow-[0_0_12px_rgba(251,146,60,0.5)] relative z-10 leading-tight w-2/3 truncate pointer-events-none">
+                            <AnimatedNumber value={globalMetrics.todayDispatch} suffix=" 趟" />
+                        </div>
+                        <div className="absolute right-0 bottom-0 w-[45%] h-14 opacity-80 z-20 pointer-events-none">
+                            <ReactECharts option={createBarSparkline(sparklineData.dispatch, sparklineData.dates, '#fb923c', '趟')} style={{ height: '100%', width: '100%' }} />
+                        </div>
+                    </div>
+                    <div className="absolute bottom-2 right-2 pointer-events-none z-30">
+                        <DiffIndicator diff={tripsDiff.diff} percent={tripsDiff.percent} isUp={tripsDiff.isUp} />
+                    </div>
                 </div>
             </div>
 
-            <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6 shadow-lg shadow-black/20 flex flex-col justify-center relative overflow-hidden group">
-                <div className="absolute -top-10 -right-10 w-40 h-40 bg-yellow-500/10 blur-[50px] rounded-full pointer-events-none transition-all group-hover:bg-yellow-500/20"></div>
-                <div className="text-gray-300 text-sm mb-3 relative z-10 font-medium tracking-wide">今日总营收</div>
-                <div className="text-5xl font-bold bg-gradient-to-b from-yellow-100 via-amber-300 to-yellow-600 bg-clip-text text-transparent drop-shadow-[0_0_15px_rgba(251,191,36,0.5)] relative z-10">
-                    ¥495,000
-                </div>
-            </div>
+            <AnimatePresence>
+                {activeModal && fullMonthData && (
+                    <motion.div
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-md p-4 lg:p-12"
+                        onClick={() => setActiveModal(null)}
+                    >
+                        <motion.div
+                            initial={{ scale: 0.95, opacity: 0, y: 20 }}
+                            animate={{ scale: 1, opacity: 1, y: 0 }}
+                            exit={{ scale: 0.95, opacity: 0, y: 20 }}
+                            transition={{ type: "spring", stiffness: 300, damping: 30 }}
+                            className="bg-[#0b1021]/90 border border-white/10 shadow-[0_0_50px_rgba(0,0,0,0.8)] rounded-2xl w-full max-w-5xl h-[70vh] flex flex-col overflow-hidden relative"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="flex justify-between items-center px-6 py-4 border-b border-white/10 bg-white/5 backdrop-blur-md z-10">
+                                <h2 className="text-xl font-bold bg-gradient-to-r from-white to-gray-400 bg-clip-text text-transparent flex items-center gap-2">
+                                    {activeModal === 'revenue' && '总营收趋势 (本月至今)'}
+                                    {activeModal === 'passengers' && '总人数趋势 (本月至今)'}
+                                    {activeModal === 'boxOfficeRevenue' && '系统营收 vs 票房营收占比分析 (本月至今)'}
+                                    {activeModal === 'boxOfficePassengers' && '系统人数 vs 票房人数占比分析 (本月至今)'}
+                                    {activeModal === 'dispatch' && '发班车次走势 (本月至今)'}
+                                </h2>
+                                <button
+                                    onClick={() => setActiveModal(null)}
+                                    className="p-2 rounded-full bg-white/5 hover:bg-red-500/20 text-gray-400 hover:text-red-400 transition-colors"
+                                >
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                                </button>
+                            </div>
 
-            <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6 shadow-lg shadow-black/20 flex flex-col justify-center relative overflow-hidden group">
-                <div className="absolute -top-10 -right-10 w-40 h-40 bg-emerald-500/10 blur-[50px] rounded-full pointer-events-none transition-all group-hover:bg-emerald-500/20"></div>
-                <div className="text-gray-300 text-sm mb-3 relative z-10 font-medium tracking-wide">实时总人数</div>
-                <div className="text-5xl font-bold text-emerald-300 drop-shadow-[0_0_15px_rgba(52,211,153,0.6)] relative z-10">
-                    32,500
-                </div>
+                            <div className="flex-1 p-6 w-full h-full min-h-0 relative z-0">
+                                <ReactECharts option={getModalChartOption()} style={{ height: '100%', width: '100%' }} />
+                            </div>
+                        </motion.div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </>
+    );
+};
+
+// ============================================================
+// 1.5 流光播报条 Ticker
+// ============================================================
+const Ticker = () => {
+    const todayStr = toDateStr(new Date());
+    const routes = useMemo(() => buildRoutesFromConfig(todayStr), [todayStr]);
+
+    const tickerItems = routes
+        .filter(r => r.hasSubmitted)
+        .map(r => ({
+            name: r.name,
+            revenue: r.revenue,
+            passengers: r.realtimePassengers,
+            loadRate: r.totalCapacity > 0 ? Math.round((r.realtimePassengers / r.totalCapacity) * 100) : 0,
+            isWarning: r.needExpansion,
+        }));
+
+    const duplicatedItems = [...tickerItems, ...tickerItems];
+
+    return (
+        <div className="mb-3 overflow-hidden relative h-8">
+            <div className="absolute inset-y-0 left-0 w-12 bg-gradient-to-r from-[#04060d]/90 to-transparent z-10 pointer-events-none"></div>
+            <div className="absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-[#04060d]/90 to-transparent z-10 pointer-events-none"></div>
+            <div className="flex items-center h-full animate-[ticker_30s_linear_infinite]">
+                {duplicatedItems.map((item, i) => (
+                    <div
+                        key={i}
+                        className={`flex items-center gap-2 px-3 py-1 mx-1.5 rounded-lg border backdrop-blur-sm whitespace-nowrap ${item.isWarning
+                            ? 'bg-amber-500/8 border-amber-500/20'
+                            : 'bg-white/3 border-white/8'
+                            }`}
+                    >
+                        <span className="text-gray-300 text-xs font-medium">{item.name}</span>
+                        <span className="text-emerald-400 text-[10px]">¥{item.revenue.toLocaleString()}</span>
+                        <span className="text-cyan-400 text-[10px]">{item.passengers}人</span>
+                        <span className={`text-[10px] font-bold ${item.loadRate > 95 ? 'text-amber-400' : 'text-gray-500'}`}>
+                            {item.loadRate}%
+                        </span>
+                        {item.isWarning && <span className="text-amber-400 text-[10px] animate-pulse">⚠</span>}
+                    </div>
+                ))}
             </div>
         </div>
     );
@@ -303,39 +857,29 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
     const isOverload = loadRate > 100;
     const fuelLabel = route.fuelType === 'electric' ? '电' : '油';
 
-    // 周维度营收柱状图 — 从 localStorage 读取本周 7 天真实数据
-    const weeklyBarOption = useMemo(() => {
-        const weekDays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    // 滚动 7 天营收趋势图 — 以今天为终点向前倒推 6 天
+    const rollingBarOption = useMemo(() => {
         const today = new Date();
-        const dayOfWeek = today.getDay(); // 0=Sun
-        const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-        const monday = new Date(today);
-        monday.setDate(today.getDate() + mondayOffset);
+        const dates: string[] = [];
+        const labels: string[] = [];
 
-        // 读取本周每天的营收
-        const weekData: (number | null)[] = [];
-        let hasAny = false;
+        for (let i = 6; i >= 0; i--) {
+            const d = new Date(today);
+            d.setDate(today.getDate() - i);
+            dates.push(toDateStr(d));
+            labels.push(`${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+        }
+
+        const weekData: number[] = [];
         try {
             const raw = localStorage.getItem('operation_console_records');
             const all: any[] = raw ? JSON.parse(raw) : [];
-            for (let i = 0; i < 7; i++) {
-                const d = new Date(monday);
-                d.setDate(monday.getDate() + i);
-                const ds = toDateStr(d);
+            for (const ds of dates) {
                 const rec = all.find((r: any) => r.routeKey === route.id && r.date === ds);
-                if (rec) {
-                    weekData.push(rec.revenue);
-                    hasAny = true;
-                } else {
-                    weekData.push(null);
-                }
+                weekData.push(rec ? rec.revenue : 0);
             }
         } catch {
-            for (let i = 0; i < 7; i++) weekData.push(null);
-        }
-
-        if (!hasAny) {
-            return null; // 无数据 → 不渲染图表
+            for (let i = 0; i < 7; i++) weekData.push(0);
         }
 
         return {
@@ -347,17 +891,30 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
                 textStyle: { color: '#fff', fontSize: 11 },
                 formatter: (params: any) => {
                     const p = params[0];
-                    return p.value != null
-                        ? `<span style="color:${p.color}">●</span> ${p.name}：<b>¥${p.value.toLocaleString()}</b>`
-                        : `${p.name}：暂无数据`;
+                    return `<span style="color:${p.color}">●</span> ${p.name}：<b>¥${p.value.toLocaleString()}</b>`;
                 }
             },
             animation: true, animationDuration: 1200, animationEasing: 'cubicOut',
             xAxis: {
                 type: 'category',
-                data: weekDays,
-                axisLine: { show: false }, axisTick: { show: false },
-                axisLabel: { color: '#6b7280', fontSize: 9, interval: 0 },
+                data: labels,
+                axisLine: { show: false },
+                axisTick: { show: true, alignWithLabel: true, lineStyle: { color: '#374151' } },
+                axisLabel: {
+                    color: '#6b7280',
+                    fontSize: 10,
+                    interval: 0,
+                    align: 'center',
+                    margin: 8,
+                    formatter: (value: string, index: number) => {
+                        // 仅在第1天 (0), 第4天 (3), 第7天 (6) 显示文字，其余显示圆点
+                        if (index === 0 || index === 3 || index === 6) {
+                            return value;
+                        }
+                        return '·';
+                    },
+                    rotate: 0
+                },
             },
             yAxis: { type: 'value', show: false },
             series: [{
@@ -371,23 +928,23 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
     }, [route.id, route.hasSubmitted]);
 
     return (
-        <div className={`backdrop-blur-xl border rounded-2xl p-5 flex flex-col transition-all duration-300 relative h-full min-h-[380px] hover:scale-[1.02] cursor-pointer group ${borderGlow}`}>
+        <div className={`backdrop-blur-xl border rounded-xl p-3 flex flex-col transition-all duration-300 relative h-full min-h-[280px] hover:scale-[1.01] cursor-pointer group ${borderGlow}`}>
             <div className="relative z-10 flex flex-col h-full">
                 {/* 卡片头部 */}
-                <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center justify-between mb-2">
                     {isAdminMode ? (
                         <input
                             type="text" value={route.name}
                             onChange={(e) => onNameChange(route.id, e.target.value)}
-                            className="text-base font-medium bg-transparent border-b border-dashed border-gray-500 focus:outline-none focus:border-blue-400 text-gray-200"
+                            className="text-sm font-medium bg-transparent border-b border-dashed border-gray-500 focus:outline-none focus:border-blue-400 text-gray-200"
                             onClick={(e) => e.stopPropagation()}
                         />
                     ) : (
-                        <h3 className="text-base font-medium text-gray-200 truncate transition-colors group-hover:text-white">
+                        <h3 className="text-sm font-medium text-gray-200 truncate transition-colors group-hover:text-white">
                             {route.name}
                         </h3>
                     )}
-                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${route.fuelType === 'electric'
+                    <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-medium ${route.fuelType === 'electric'
                         ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                         : 'bg-orange-500/15 text-orange-400 border border-orange-500/30'
                         }`}>
@@ -395,75 +952,67 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
                     </span>
                 </div>
 
-                {/* 营收趋势（周维度中文） */}
-                <div className="mb-3">
-                    <span className="text-gray-500 text-[10px]">本周营收趋势</span>
-                    {weeklyBarOption ? (
-                        <ReactECharts option={weeklyBarOption} style={{ height: '80px', width: '100%' }} />
-                    ) : (
-                        <div className="h-[80px] flex items-center justify-center text-gray-700 text-[10px]">
-                            本周暂无营收数据
-                        </div>
-                    )}
+                {/* 滚动 7 天营收趋势图 */}
+                <div className="mb-2">
+                    <span className="text-gray-500 text-[9px]">7天营收</span>
+                    <ReactECharts option={rollingBarOption} style={{ height: '50px', width: '100%' }} />
                 </div>
 
                 {/* ===== 核心三层 ===== */}
-                <div className="mt-auto border-t border-white/5 pt-4 flex-1 flex flex-col justify-end">
+                <div className="mt-auto border-t border-white/5 pt-2 flex-1 flex flex-col justify-end">
                     {route.hasSubmitted ? (
                         <>
                             {/* 第一层：当日营收 */}
-                            <div className="text-center mb-3">
-                                <div className="text-[10px] text-gray-500 mb-1">当日总营收</div>
-                                <div className="text-2xl font-bold text-blue-300 font-mono drop-shadow-[0_0_8px_rgba(59,130,246,0.3)]">
-                                    ¥{(route.revenue * 1000).toLocaleString()}
+                            <div className="text-center mb-1">
+                                <div className="text-[9px] text-gray-500">当日营收</div>
+                                <div className="text-lg font-bold text-blue-300 font-mono drop-shadow-[0_0_6px_rgba(59,130,246,0.3)]">
+                                    ¥{route.revenue.toLocaleString()}
                                 </div>
                             </div>
 
                             {/* 第二层：总人数 */}
-                            <div className="text-center mb-3">
-                                <div className="text-[10px] text-gray-500 mb-1">总人数</div>
-                                <div className="text-lg font-semibold text-gray-200 font-mono">
-                                    {route.realtimePassengers} <span className="text-xs text-gray-500 font-normal">人</span>
+                            <div className="text-center mb-1">
+                                <div className="text-[9px] text-gray-500">总人数</div>
+                                <div className="text-sm font-semibold text-gray-200 font-mono">
+                                    {route.realtimePassengers} <span className="text-[9px] text-gray-500 font-normal">人</span>
                                 </div>
-                                <div className="text-[10px] text-gray-600">
-                                    运力：{route.vehicleCount}台 / {route.totalCapacity}座
+                                <div className="text-[8px] text-gray-600">
+                                    {route.vehicleCount}台/{route.totalCapacity}座
                                 </div>
                             </div>
 
-                            {/* 加班标签 */}
+                            {/* 加班/预警标签 */}
                             {route.overtimeTotalVehicles > 0 && (
-                                <div className="text-[10px] text-blue-300 bg-blue-500/10 border border-blue-500/20 rounded-lg px-2 py-1 mb-2 text-center">
-                                    加班：{route.overtimeTotalVehicles}台 (共{route.overtimeTotalSeats}座)
+                                <div className="text-[9px] text-blue-300 bg-blue-500/10 border border-blue-500/20 rounded px-1.5 py-0.5 mb-1 text-center">
+                                    加班{route.overtimeTotalVehicles}台
                                 </div>
                             )}
-
-                            {/* 扩容预警 */}
                             {isExpansionWarning && (
-                                <div className="text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2 py-1 mb-2 text-center animate-pulse">
-                                    ⚠ 实载率 &gt;95% · 建议扩容换大车
+                                <div className="text-[9px] text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded px-1.5 py-0.5 mb-1 text-center animate-pulse">
+                                    ⚠ 建议扩容
                                 </div>
                             )}
 
-                            {/* 第三层：实载率 — 核心动效保留 */}
+                            {/* 第三层：实载率 */}
                             <div className="text-center">
-                                <div className={`text-[40px] leading-tight font-bold mb-0.5 ${isOverload
-                                    ? 'text-amber-400 animate-pulse drop-shadow-[0_0_15px_rgba(251,191,36,0.6)]'
+                                <div className={`text-[32px] leading-tight font-bold ${isOverload
+                                    ? 'text-amber-400 animate-pulse drop-shadow-[0_0_12px_rgba(251,191,36,0.6)]'
                                     : isExpansionWarning
-                                        ? 'text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.3)]'
-                                        : 'text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.3)]'
+                                        ? 'text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.3)]'
+                                        : 'text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.3)]'
                                     }`}>
                                     {loadRate}%
                                 </div>
-                                <div className={`text-xs ${isOverload ? 'text-amber-400/80' : 'text-gray-500'}`}>
-                                    实载率{isOverload && ' · 超员'}
+                                <div className={`text-[9px] ${isOverload ? 'text-amber-400/80' : 'text-gray-500'}`}>
+                                    实载率
                                 </div>
                             </div>
                         </>
                     ) : (
-                        <div className="text-center py-6">
-                            <div className="text-gray-600 text-xs mb-2">暂无填报数据</div>
-                            <div className="text-3xl font-bold text-gray-700/50 mb-2">——</div>
-                            <div className="text-[10px] text-gray-600">请前往填报台录入</div>
+                        <div className="text-center py-3">
+                            <div className="text-gray-600 text-[10px] mb-1">暂无填报数据</div>
+                            <div className="text-2xl font-bold text-gray-700/50 mb-1">——</div>
+                            <div className="text-[9px] text-gray-600">请前往填报台录入</div>
                         </div>
                     )}
                 </div>
@@ -692,24 +1241,24 @@ const ExpandedChart = ({ days, onClose }: { days: number; onClose: () => void })
 // ============================================================
 const Timeline = () => {
     return (
-        <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6 h-full flex flex-col shadow-lg shadow-black/20">
-            <h2 className="text-gray-200 text-base font-semibold mb-8">营销业绩大事记</h2>
+        <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-xl p-3 h-full flex flex-col shadow-lg shadow-black/20">
+            <h2 className="text-gray-200 text-sm font-semibold mb-3">营销业绩大事记</h2>
             <div className="relative flex-1 overflow-y-auto no-scrollbar">
-                <div className="flex flex-col relative z-10 w-full pl-2">
+                <div className="flex flex-col relative z-10 w-full">
                     {timelineData.map((item, i) => (
-                        <div key={i} className="flex gap-4 relative min-h-[60px]">
-                            <div className="w-[45px] text-gray-400 text-xs text-right shrink-0 pt-0.5 font-mono">
+                        <div key={i} className="flex gap-2 relative min-h-[36px]">
+                            <div className="w-[35px] text-gray-500 text-[9px] text-right shrink-0 font-mono">
                                 {item.time}
                             </div>
-                            <div className="relative flex flex-col items-center shrink-0 w-4">
-                                <div className="w-2 h-2 rounded-full bg-blue-400 shadow-[0_0_10px_rgba(96,165,250,1)] mt-1.5 z-10 relative"></div>
+                            <div className="relative flex flex-col items-center shrink-0 w-3">
+                                <div className="w-1.5 h-1.5 rounded-full bg-blue-400 shadow-[0_0_6px_rgba(96,165,250,1)] mt-0.5 z-10 relative"></div>
                                 {i !== timelineData.length - 1 && (
-                                    <div className="w-px h-full bg-blue-500/20 absolute top-3"></div>
+                                    <div className="w-px h-full bg-blue-500/20 absolute top-2"></div>
                                 )}
                             </div>
-                            <div className="flex-1 pb-6 w-full pr-2">
-                                <div className="text-gray-200 text-sm font-medium mb-1 truncate">{item.title}</div>
-                                {item.desc && <div className="text-gray-500 text-[11px] truncate">• {item.desc}</div>}
+                            <div className="flex-1 pb-3 w-full">
+                                <div className="text-gray-300 text-[10px] font-medium truncate">{item.title}</div>
+                                {item.desc && <div className="text-gray-600 text-[8px] truncate">• {item.desc}</div>}
                             </div>
                         </div>
                     ))}
@@ -725,38 +1274,38 @@ const Timeline = () => {
 // ============================================================
 const Sidebar = () => {
     return (
-        <div className="w-[80px] shrink-0 bg-[#060c1c]/80 backdrop-blur-2xl border-r border-white/10 flex flex-col items-center py-8 z-50">
-            <button className="w-10 h-10 rounded-xl hover:bg-white/10 text-gray-400 hover:text-white transition-colors mb-12 flex justify-center items-center">
-                <div className="space-y-1.5">
-                    <div className="w-5 h-0.5 bg-current"></div>
-                    <div className="w-5 h-0.5 bg-current"></div>
-                    <div className="w-5 h-0.5 bg-current"></div>
+        <div className="w-[60px] shrink-0 bg-[#060c1c]/80 backdrop-blur-2xl border-r border-white/10 flex flex-col items-center py-3 z-50">
+            <button className="w-8 h-8 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white transition-colors mb-4 flex justify-center items-center">
+                <div className="space-y-1">
+                    <div className="w-4 h-0.5 bg-current"></div>
+                    <div className="w-4 h-0.5 bg-current"></div>
+                    <div className="w-4 h-0.5 bg-current"></div>
                 </div>
             </button>
-            <div className="flex flex-col gap-6 flex-1">
-                <button className="w-12 h-12 rounded-xl bg-blue-500/20 text-blue-400 flex justify-center items-center shadow-[0_0_15px_rgba(59,130,246,0.3)]">
-                    <Home size={22} strokeWidth={2} />
+            <div className="flex flex-col gap-3 flex-1">
+                <button className="w-9 h-9 rounded-lg bg-blue-500/20 text-blue-400 flex justify-center items-center shadow-[0_0_10px_rgba(59,130,246,0.3)]">
+                    <Home size={16} strokeWidth={2} />
                 </button>
-                <button className="w-12 h-12 rounded-xl text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center">
-                    <Compass size={22} strokeWidth={2} />
+                <button className="w-9 h-9 rounded-lg text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center">
+                    <Compass size={16} strokeWidth={2} />
                 </button>
-                <button className="w-12 h-12 rounded-xl text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center">
-                    <Calendar size={22} strokeWidth={2} />
+                <button className="w-9 h-9 rounded-lg text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center">
+                    <Calendar size={16} strokeWidth={2} />
                 </button>
-                <button className="w-12 h-12 rounded-xl text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center">
-                    <MessageSquare size={22} strokeWidth={2} />
+                <button className="w-9 h-9 rounded-lg text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center">
+                    <MessageSquare size={16} strokeWidth={2} />
                 </button>
-                <button className="w-12 h-12 rounded-xl text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center">
-                    <PieChart size={22} strokeWidth={2} />
+                <button className="w-9 h-9 rounded-lg text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center">
+                    <PieChart size={16} strokeWidth={2} />
                 </button>
-                <button className="w-12 h-12 rounded-xl text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center">
-                    <Settings size={22} strokeWidth={2} />
+                <button className="w-9 h-9 rounded-lg text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center">
+                    <Settings size={16} strokeWidth={2} />
                 </button>
             </div>
-            <button className="w-12 h-12 rounded-xl text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center mt-auto">
-                <div className="w-5 h-5 border-2 border-current rounded-md border-r-0 relative">
-                    <div className="absolute right-[-4px] top-1/2 -translate-y-1/2 w-3 h-0.5 bg-current"></div>
-                    <div className="absolute right-[-6px] top-1/2 -translate-y-1/2 -translate-x-1 border-y-[4px] border-y-transparent border-l-[4px] border-l-current"></div>
+            <button className="w-9 h-9 rounded-lg text-gray-500 hover:bg-white/5 hover:text-gray-300 transition-colors flex justify-center items-center mt-auto">
+                <div className="w-4 h-4 border-2 border-current rounded-sm border-r-0 relative">
+                    <div className="absolute right-[-3px] top-1/2 -translate-y-1/2 w-2 h-0.5 bg-current"></div>
+                    <div className="absolute right-[-5px] top-1/2 -translate-y-1/2 -translate-x-1 border-y-[3px] border-y-transparent border-l-[3px] border-l-current"></div>
                 </div>
             </button>
         </div>
@@ -801,24 +1350,24 @@ export default function Dashboard() {
 
             <div className="flex-1 bg-gradient-to-br from-[#070b19]/80 via-[#0b1021]/80 to-[#04060d]/80 overflow-y-auto no-scrollbar relative">
                 {/* 右上角控件 */}
-                <div className="absolute top-6 right-6 flex items-center gap-3 z-50">
+                <div className="absolute top-3 right-4 flex items-center gap-2 z-50">
                     <button
                         onClick={() => setIsAdminMode(!isAdminMode)}
-                        className={`p-2.5 rounded-full flex items-center justify-center transition-all shadow-lg backdrop-blur-md border ${isAdminMode
+                        className={`p-2 rounded-full flex items-center justify-center transition-all shadow-lg backdrop-blur-md border ${isAdminMode
                             ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/50 hover:bg-cyan-500/30'
                             : 'bg-white/5 text-gray-400 border-white/10 hover:bg-white/10 hover:text-gray-200'
                             }`}
                         title={isAdminMode ? "关闭监控管理模式" : "开启监控管理模式"}
                     >
-                        {isAdminMode ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                        {isAdminMode ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
                     </button>
                     {isAdminMode && (
                         <button
                             onClick={() => setIsAddModalOpen(true)}
-                            className="p-2.5 bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-full shadow-lg shadow-blue-900/50 hover:shadow-cyan-500/50 hover:scale-105 transition-all text-sm font-medium animate-in slide-in-from-right-2"
+                            className="p-2 bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-full shadow-lg shadow-blue-900/50 hover:shadow-cyan-500/50 hover:scale-105 transition-all text-xs font-medium animate-in slide-in-from-right-2"
                             title="添加数据板块"
                         >
-                            <Plus className="w-4 h-4" />
+                            <Plus className="w-3.5 h-3.5" />
                         </button>
                     )}
                 </div>
@@ -831,44 +1380,45 @@ export default function Dashboard() {
                     />
                 )}
 
-                <div className="max-w-[1920px] mx-auto min-h-full flex flex-col p-6 pt-20 lg:pt-6">
+                <div className="max-w-[1920px] mx-auto min-h-full flex flex-col p-4 pt-16 lg:pt-4">
                     <HeaderCards />
+                    <Ticker />
 
-                    <div className="grid grid-cols-1 xl:grid-cols-4 gap-6 flex-1 min-h-[600px] pb-6">
+                    <div className="grid grid-cols-1 xl:grid-cols-4 gap-4 flex-1 min-h-[400px]">
                         {/* 矩阵区域 */}
-                        <div className="xl:col-span-3 bg-white/5 backdrop-blur-xl rounded-2xl p-6 border border-white/10 shadow-lg shadow-black/20 flex flex-col transition-all hover:shadow-[0_0_20px_rgba(0,0,0,0.4)]">
-                            <div className="flex justify-between items-center mb-6">
-                                <div className="flex items-center gap-4">
+                        <div className="xl:col-span-3 bg-white/5 backdrop-blur-xl rounded-xl p-4 border border-white/10 shadow-lg shadow-black/20 flex flex-col transition-all hover:shadow-[0_0_20px_rgba(0,0,0,0.4)]">
+                            <div className="flex justify-between items-center mb-3">
+                                <div className="flex items-center gap-3">
                                     {isAdminMode ? (
                                         <input
                                             type="text" value={matrixTitle}
                                             onChange={(e) => setMatrixTitle(e.target.value)}
-                                            className="text-xl font-semibold tracking-wide bg-transparent border-b border-dashed border-gray-500 focus:outline-none focus:border-blue-400 text-blue-200"
+                                            className="text-lg font-semibold tracking-wide bg-transparent border-b border-dashed border-gray-500 focus:outline-none focus:border-blue-400 text-blue-200"
                                         />
                                     ) : (
-                                        <h2 className="text-xl font-semibold text-gray-100 tracking-wide">{matrixTitle}</h2>
+                                        <h2 className="text-lg font-semibold text-gray-100 tracking-wide">{matrixTitle}</h2>
                                     )}
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-1.5">
                                     {/* 时间筛选器 — 触发变形金刚 */}
                                     {timeButtons.map(tb => (
                                         <button
                                             key={tb.label}
                                             onClick={() => setExpandedDays(tb.days)}
-                                            className="px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-gray-300 hover:bg-blue-500/15 hover:text-blue-300 hover:border-blue-500/30 transition-all cursor-pointer"
+                                            className="px-2 py-1 rounded-md bg-white/5 border border-white/10 text-[10px] text-gray-300 hover:bg-blue-500/15 hover:text-blue-300 hover:border-blue-500/30 transition-all cursor-pointer"
                                         >
                                             {tb.label}
                                         </button>
                                     ))}
-                                    <button className="px-4 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-gray-300 hover:bg-white/10 hover:text-white hover:border-white/20 transition-colors flex items-center gap-2 cursor-pointer">
+                                    <button className="px-3 py-1 rounded-md bg-white/5 border border-white/10 text-[10px] text-gray-300 hover:bg-white/10 hover:text-white hover:border-white/20 transition-colors flex items-center gap-1 cursor-pointer">
                                         全部线路
-                                        <span className="opacity-50 text-[10px]">▼</span>
+                                        <span className="opacity-50 text-[8px]">▼</span>
                                     </button>
                                 </div>
                             </div>
 
                             {/* 5 列卡片 */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-5 flex-1 w-full">
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 flex-1 w-full">
                                 {routesData.map(route => (
                                     <RouteCard key={route.id} route={route} isAdminMode={isAdminMode} onNameChange={handleRouteNameChange} />
                                 ))}
