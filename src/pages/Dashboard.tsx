@@ -84,6 +84,12 @@ export function toDateStr(d: Date): string {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+export function getYesterdayStr(): string {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return toDateStr(d);
+}
+
 function calculateDiff(todaySum: number, yesterdaySum: number): { diff: number; percent: number; isUp: boolean } {
     const diff = todaySum - yesterdaySum;
     const percent = yesterdaySum > 0 ? (diff / yesterdaySum) * 100 : 0;
@@ -118,18 +124,18 @@ const AnimatedNumber = ({ value, prefix = '', suffix = '', duration = 1500 }: { 
     return <span>{prefix}{displayValue.toLocaleString()}{suffix}</span>;
 };
 
-const DiffIndicator = ({ diff, percent, isUp }: { diff: number; percent: number; isUp: boolean }) => {
+const DiffIndicator = ({ diff, percent, isUp, unit = '元' }: { diff: number; percent: number; isUp: boolean, unit?: string }) => {
     const colorClass = isUp ? 'text-emerald-400' : 'text-rose-400';
     const arrow = isUp ? '↑' : '↓';
     const absPercent = Math.abs(percent).toFixed(1);
     const absDiff = Math.abs(diff).toLocaleString();
 
     return (
-        <div className={`text-[11px] ${colorClass} font-medium flex items-center gap-1 mt-1`}>
-            <span>较昨日</span>
+        <div className={`text-[10px] ${colorClass} font-medium flex items-center gap-1 ml-2 saturate-150`}>
+            <span>较前一日</span>
             <span className="font-bold">{arrow}</span>
             <span>{absPercent}%</span>
-            <span className="text-gray-500 font-normal">({absDiff}元)</span>
+            <span className="text-gray-500 font-normal">({absDiff}{unit})</span>
         </div>
     );
 };
@@ -205,7 +211,7 @@ export function buildRoutesFromConfig(dateStr: string): RouteData[] {
     });
 }
 
-const initialRoutesData: RouteData[] = buildRoutesFromConfig(toDateStr(new Date()));
+const initialRoutesData: RouteData[] = buildRoutesFromConfig(getYesterdayStr());
 
 // ============================================================
 // 拟真模拟数据生成器（7D / 30D）
@@ -213,9 +219,11 @@ const initialRoutesData: RouteData[] = buildRoutesFromConfig(toDateStr(new Date(
 function generateTimeSeriesData(days: number) {
     const routes = Object.entries(BUS_LINE_CONFIG) as [RouteKey, typeof BUS_LINE_CONFIG[RouteKey]][];
     const labels: string[] = [];
-    const now = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+
     for (let i = days - 1; i >= 0; i--) {
-        const d = new Date(now);
+        const d = new Date(yesterday);
         d.setDate(d.getDate() - i);
         labels.push(`${d.getMonth() + 1}/${d.getDate()}`);
     }
@@ -513,6 +521,8 @@ const HeaderCards = () => {
     const revenueDiff = calculateDiff(globalMetrics.todayRevenue, dayBeforeGlobal.todayRevenue);
     const boxOfficeDiff = calculateDiff(globalMetrics.boxOfficeRevenue, dayBeforeGlobal.boxOfficeRevenue);
     const tripsDiff = calculateDiff(globalMetrics.todayDispatch, dayBeforeGlobal.todayDispatch);
+    const paxDiff = calculateDiff(globalMetrics.todayPassengers, dayBeforeGlobal.todayPassengers);
+    const boPaxDiff = calculateDiff(globalMetrics.boxOfficePassengers, dayBeforeGlobal.boxOfficePassengers);
 
     const currentProgress = globalMetrics.todayRevenue;
     const target = globalMetrics.quarterlyTarget;
@@ -687,8 +697,11 @@ const HeaderCards = () => {
 
                     <div className="relative z-10 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors group-hover:bg-white/5" onClick={() => setActiveModal('revenue')}>
                         <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">昨日总营收</div>
-                        <div className="text-3xl font-bold bg-gradient-to-b from-yellow-100 via-amber-300 to-yellow-600 bg-clip-text text-transparent drop-shadow-[0_0_12px_rgba(251,191,36,0.5)] relative z-10 leading-tight w-2/3 truncate pointer-events-none">
-                            ¥<AnimatedNumber value={globalMetrics.todayRevenue} />
+                        <div className="flex items-baseline relative z-10 w-[60%] truncate pointer-events-none">
+                            <div className="text-3xl font-bold bg-gradient-to-b from-yellow-100 via-amber-300 to-yellow-600 bg-clip-text text-transparent drop-shadow-[0_0_12px_rgba(251,191,36,0.5)] leading-tight">
+                                ¥<AnimatedNumber value={globalMetrics.todayRevenue} />
+                            </div>
+                            <DiffIndicator diff={revenueDiff.diff} percent={revenueDiff.percent} isUp={revenueDiff.isUp} unit="元" />
                         </div>
                         <div className="absolute right-0 bottom-0 w-[45%] h-10 opacity-80 z-20 pointer-events-none">
                             <ReactECharts option={createAreaSparkline(sparklineData.rev, sparklineData.dates, '#fbbf24', 'rgba(251,191,36,0.4)', '元')} style={{ height: '100%', width: '100%' }} />
@@ -697,15 +710,15 @@ const HeaderCards = () => {
 
                     <div className="relative z-10 mt-1 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors" onClick={() => setActiveModal('passengers')}>
                         <div className="text-gray-400 text-[10px] mt-1 mb-0">昨日总人数</div>
-                        <div className="text-lg font-bold text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.4)] leading-tight relative z-10 w-2/3 truncate pointer-events-none">
-                            <AnimatedNumber value={globalMetrics.todayPassengers} suffix=" 人" />
+                        <div className="flex items-baseline relative z-10 w-[60%] truncate pointer-events-none">
+                            <div className="text-lg font-bold text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.4)] leading-tight">
+                                <AnimatedNumber value={globalMetrics.todayPassengers} suffix=" 人" />
+                            </div>
+                            <DiffIndicator diff={paxDiff.diff} percent={paxDiff.percent} isUp={paxDiff.isUp} unit="人" />
                         </div>
                         <div className="absolute right-0 bottom-0 w-[45%] h-8 opacity-80 z-20 pointer-events-none">
                             <ReactECharts option={createBarSparkline(sparklineData.pax, sparklineData.dates, '#34d399', '人')} style={{ height: '100%', width: '100%' }} />
                         </div>
-                    </div>
-                    <div className="absolute bottom-2 right-2 pointer-events-none z-30">
-                        <DiffIndicator diff={revenueDiff.diff} percent={revenueDiff.percent} isUp={revenueDiff.isUp} />
                     </div>
                 </div>
 
@@ -714,8 +727,11 @@ const HeaderCards = () => {
 
                     <div className="relative z-10 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors" onClick={() => setActiveModal('boxOfficeRevenue')}>
                         <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">昨日票房营收</div>
-                        <div className="text-3xl font-bold bg-gradient-to-b from-violet-100 via-purple-300 to-violet-500 bg-clip-text text-transparent drop-shadow-[0_0_12px_rgba(167,139,250,0.5)] relative z-10 leading-tight w-2/3 truncate pointer-events-none">
-                            ¥<AnimatedNumber value={globalMetrics.boxOfficeRevenue} />
+                        <div className="flex items-baseline relative z-10 w-[60%] truncate pointer-events-none">
+                            <div className="text-3xl font-bold bg-gradient-to-b from-violet-100 via-purple-300 to-violet-500 bg-clip-text text-transparent drop-shadow-[0_0_12px_rgba(167,139,250,0.5)] leading-tight">
+                                ¥<AnimatedNumber value={globalMetrics.boxOfficeRevenue} />
+                            </div>
+                            <DiffIndicator diff={boxOfficeDiff.diff} percent={boxOfficeDiff.percent} isUp={boxOfficeDiff.isUp} unit="元" />
                         </div>
                         <div className="absolute right-0 bottom-0 w-[45%] h-10 opacity-80 z-20 pointer-events-none">
                             <ReactECharts option={createAreaSparkline(sparklineData.boRev, sparklineData.dates, '#a78bfa', 'rgba(167,139,250,0.4)', '元')} style={{ height: '100%', width: '100%' }} />
@@ -724,15 +740,15 @@ const HeaderCards = () => {
 
                     <div className="relative z-10 mt-1 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors" onClick={() => setActiveModal('boxOfficePassengers')}>
                         <div className="text-gray-400 text-[10px] mt-1 mb-0">昨日票房人数</div>
-                        <div className="text-lg font-bold text-cyan-300 drop-shadow-[0_0_8px_rgba(34,211,238,0.4)] leading-tight relative z-10 w-2/3 truncate pointer-events-none">
-                            <AnimatedNumber value={globalMetrics.boxOfficePassengers} suffix=" 人" />
+                        <div className="flex items-baseline relative z-10 w-[60%] truncate pointer-events-none">
+                            <div className="text-lg font-bold text-cyan-300 drop-shadow-[0_0_8px_rgba(34,211,238,0.4)] leading-tight">
+                                <AnimatedNumber value={globalMetrics.boxOfficePassengers} suffix=" 人" />
+                            </div>
+                            <DiffIndicator diff={boPaxDiff.diff} percent={boPaxDiff.percent} isUp={boPaxDiff.isUp} unit="人" />
                         </div>
                         <div className="absolute right-0 bottom-0 w-[45%] h-8 opacity-80 z-20 pointer-events-none">
                             <ReactECharts option={createBarSparkline(sparklineData.boPax, sparklineData.dates, '#22d3ee', '人')} style={{ height: '100%', width: '100%' }} />
                         </div>
-                    </div>
-                    <div className="absolute bottom-2 right-2 pointer-events-none z-30">
-                        <DiffIndicator diff={boxOfficeDiff.diff} percent={boxOfficeDiff.percent} isUp={boxOfficeDiff.isUp} />
                     </div>
                 </div>
 
@@ -741,15 +757,15 @@ const HeaderCards = () => {
 
                     <div className="relative z-10 flex-1 flex flex-col justify-center w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors group-hover:bg-white/5" onClick={() => setActiveModal('dispatch')}>
                         <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">昨日总发班数</div>
-                        <div className="text-4xl font-bold text-orange-300 drop-shadow-[0_0_12px_rgba(251,146,60,0.5)] relative z-10 leading-tight w-2/3 truncate pointer-events-none">
-                            <AnimatedNumber value={globalMetrics.todayDispatch} suffix=" 趟" />
+                        <div className="flex items-baseline relative z-10 w-[60%] truncate pointer-events-none">
+                            <div className="text-4xl font-bold text-orange-300 drop-shadow-[0_0_12px_rgba(251,146,60,0.5)] leading-tight">
+                                <AnimatedNumber value={globalMetrics.todayDispatch} suffix=" 趟" />
+                            </div>
+                            <DiffIndicator diff={tripsDiff.diff} percent={tripsDiff.percent} isUp={tripsDiff.isUp} unit="趟" />
                         </div>
                         <div className="absolute right-0 bottom-0 w-[45%] h-14 opacity-80 z-20 pointer-events-none">
                             <ReactECharts option={createBarSparkline(sparklineData.dispatch, sparklineData.dates, '#fb923c', '趟')} style={{ height: '100%', width: '100%' }} />
                         </div>
-                    </div>
-                    <div className="absolute bottom-2 right-2 pointer-events-none z-30">
-                        <DiffIndicator diff={tripsDiff.diff} percent={tripsDiff.percent} isUp={tripsDiff.isUp} />
                     </div>
                 </div>
             </div>
@@ -802,8 +818,8 @@ const HeaderCards = () => {
 // 1.5 流光播报条 Ticker
 // ============================================================
 const Ticker = () => {
-    const todayStr = toDateStr(new Date());
-    const routes = useMemo(() => buildRoutesFromConfig(todayStr), [todayStr]);
+    const yesterdayStr = getYesterdayStr();
+    const routes = useMemo(() => buildRoutesFromConfig(yesterdayStr), [yesterdayStr]);
 
     const tickerItems = routes
         .filter(r => r.hasSubmitted)
@@ -857,15 +873,16 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
     const isOverload = loadRate > 100;
     const fuelLabel = route.fuelType === 'electric' ? '电' : '油';
 
-    // 滚动 7 天营收趋势图 — 以今天为终点向前倒推 6 天
+    // 滚动 7 天营收趋势图 — 以昨天为终点向前倒推 6 天
     const rollingBarOption = useMemo(() => {
-        const today = new Date();
+        const yesterday = new Date();
+        yesterday.setDate(yesterday.getDate() - 1); // 终点修正为昨天
         const dates: string[] = [];
         const labels: string[] = [];
 
         for (let i = 6; i >= 0; i--) {
-            const d = new Date(today);
-            d.setDate(today.getDate() - i);
+            const d = new Date(yesterday);
+            d.setDate(yesterday.getDate() - i);
             dates.push(toDateStr(d));
             labels.push(`${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
         }
@@ -962,17 +979,17 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
                 <div className="mt-auto border-t border-white/5 pt-2 flex-1 flex flex-col justify-end">
                     {route.hasSubmitted ? (
                         <>
-                            {/* 第一层：当日营收 */}
+                            {/* 第一层：昨日总营收 */}
                             <div className="text-center mb-1">
-                                <div className="text-[9px] text-gray-500">当日营收</div>
+                                <div className="text-[9px] text-gray-500">昨日总营收</div>
                                 <div className="text-lg font-bold text-blue-300 font-mono drop-shadow-[0_0_6px_rgba(59,130,246,0.3)]">
                                     ¥{route.revenue.toLocaleString()}
                                 </div>
                             </div>
 
-                            {/* 第二层：总人数 */}
+                            {/* 第二层：昨日总人数 */}
                             <div className="text-center mb-1">
-                                <div className="text-[9px] text-gray-500">总人数</div>
+                                <div className="text-[9px] text-gray-500">昨日总人数</div>
                                 <div className="text-sm font-semibold text-gray-200 font-mono">
                                     {route.realtimePassengers} <span className="text-[9px] text-gray-500 font-normal">人</span>
                                 </div>
@@ -1322,9 +1339,9 @@ export default function Dashboard() {
     const [routesData, setRoutesData] = useState<RouteData[]>(initialRoutesData);
     const [expandedDays, setExpandedDays] = useState<number | null>(null);
 
-    // 监听 localStorage 变更，自动重建 routesData
+    // 监听 localStorage 变更，自动重建 routesData (基于昨天)
     useEffect(() => {
-        const refresh = () => setRoutesData(buildRoutesFromConfig(toDateStr(new Date())));
+        const refresh = () => setRoutesData(buildRoutesFromConfig(getYesterdayStr()));
         window.addEventListener('storage', refresh);
         // 自定义事件（同窗口触发）
         window.addEventListener('console-data-updated', refresh);

@@ -1,8 +1,9 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Zap, Fuel, Users, Send, CheckCircle, AlertTriangle, Truck, Plus, Trash2, CalendarDays } from 'lucide-react';
+import { ArrowLeft, Zap, Fuel, Users, Send, CheckCircle, AlertTriangle, Truck, Plus, Trash2, CalendarDays, Upload, FileSpreadsheet, X } from 'lucide-react';
 import { BUS_LINE_CONFIG, type RouteKey, toDateStr } from './Dashboard';
 import { motion, AnimatePresence } from 'framer-motion';
+import * as XLSX from 'xlsx';
 
 // ============================================================
 // 类型
@@ -71,6 +72,501 @@ function deleteRecord(idx: number) {
 }
 
 const INPUT_CLASS = "w-full bg-white/[0.04] border border-white/10 rounded-xl px-4 py-3.5 text-white placeholder-gray-600 focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/20 focus:bg-white/[0.06] transition-all disabled:opacity-40 disabled:cursor-not-allowed text-sm";
+
+// ============================================================
+// Excel V2 — 基于『2026公营车营收统计表』一站两列精确解析
+// ============================================================
+
+// 严格按照『2026公营车营收统计表』物理列位置
+// A=日期(0), B=星期(1, skip), C/D=湘乡, E/F=花石, G/H=石鼓, I/J=201, K/L=黄花
+const ROUTE_DEFS: { routeKey: RouteKey; label: string }[] = [
+    { routeKey: 'xiangxiang', label: '湘乡' },
+    { routeKey: 'huashi', label: '花石' },
+    { routeKey: 'shigu', label: '石鼓' },
+    { routeKey: 'route201', label: '201路' },
+    { routeKey: 'huanghua', label: '黄花机场' },
+];
+
+const COL_MAP: { routeKey: RouteKey; paxCol: number; revCol: number }[] = [
+    { routeKey: 'xiangxiang', paxCol: 2, revCol: 3 },   // C/D
+    { routeKey: 'huashi', paxCol: 4, revCol: 5 },   // E/F
+    { routeKey: 'shigu', paxCol: 6, revCol: 7 },   // G/H
+    { routeKey: 'route201', paxCol: 8, revCol: 9 },   // I/J
+    { routeKey: 'huanghua', paxCol: 10, revCol: 11 },  // K/L
+];
+
+const HEADER_SKIP = 3; // 跳过前3行（标题行 + 线路名行 + 人数/营收子表头行）
+
+interface ParsedRouteData {
+    routeKey: RouteKey;
+    label: string;
+    passengers: number;
+    revenue: number;
+    hasAnomaly: boolean;
+}
+
+interface ParsedRow {
+    dateStr: string;
+    dateLabel: string;
+    routes: ParsedRouteData[];
+    totalRevenue: number;
+    totalPassengers: number;
+}
+
+function parseExcelDate(raw: any): string | null {
+    // Case 1: Excel serial number (e.g. 46023 = 2026-01-01)
+    if (typeof raw === 'number' && raw > 40000 && raw < 60000) {
+        // 使用用户指定的公式：(serial - 25569) * 86400 * 1000
+        const d = new Date((raw - 25569) * 86400 * 1000);
+        // 强制 +8 小时偏移，防止本地时区(或UTC转换)导致的 "退后一天" 错位
+        d.setHours(d.getHours() + 8);
+        const y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate();
+        return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+    // Case 2: JS Date object (fallback)
+    if (raw instanceof Date) {
+        const d = new Date(raw.getTime());
+        d.setHours(d.getHours() + 8);
+        const y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate();
+        return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+    const s = String(raw ?? '').trim();
+    // Case 3: Chinese format "X月Y日"
+    const cm = s.match(/(\d{1,2})月(\d{1,2})日?/);
+    if (cm) {
+        const month = parseInt(cm[1]), day = parseInt(cm[2]);
+        const year = new Date().getFullYear();
+        if (month >= 1 && month <= 12 && day >= 1 && day <= 31)
+            return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+    // Case 4: ISO format YYYY-MM-DD
+    const iso = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (iso) return `${iso[1]}-${String(parseInt(iso[2])).padStart(2, '0')}-${String(parseInt(iso[3])).padStart(2, '0')}`;
+    return null;
+}
+
+function safeNum(v: any): { value: number; anomaly: boolean } {
+    if (v === null || v === undefined || v === '') return { value: 0, anomaly: false };
+    const n = Number(v);
+    if (isNaN(n)) return { value: 0, anomaly: true };
+    return { value: Math.round(n * 100) / 100, anomaly: false };
+}
+
+
+
+function parseExcelFile(file: File): Promise<ParsedRow[]> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+            try {
+                const data = new Uint8Array(evt.target!.result as ArrayBuffer);
+                const wb = XLSX.read(data, { type: 'array' }); // 移除 cellDates: true, 确保获取原始 serial num
+                const ws = wb.Sheets[wb.SheetNames[0]];
+                const raw: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+
+                console.log(`[Excel解析] 总行数: ${raw.length}, 跳过前 ${HEADER_SKIP} 行。`);
+
+                // 增加验证 Log：打印前 3 行的数据
+                for (let k = HEADER_SKIP; k < Math.min(raw.length, HEADER_SKIP + 3); k++) {
+                    const r = raw[k];
+                    if (!r || !r[0]) continue;
+                    const dateStr = parseExcelDate(r[0]);
+                    const revSum = COL_MAP.map(cfg => safeNum(r[cfg.revCol]).value).reduce((a, b) => a + b, 0);
+                    console.log(`[Excel解析验证] 行号 ${k + 1} | 原始日期单元格内容: ${r[0]} | 转换后的日期: ${dateStr} | 该行营收总额: ¥${revSum}`);
+                }
+
+                const results: ParsedRow[] = [];
+                const errors: string[] = [];
+
+                for (let i = HEADER_SKIP; i < raw.length; i++) {
+                    const row = raw[i];
+                    if (!row || !row[0]) continue;
+
+                    const dateLabel = String(row[0]).trim();
+                    if (dateLabel.includes('包车') || dateLabel.includes('合计') || dateLabel.includes('总')
+                        || dateLabel.includes('日期') || dateLabel.includes('湘潭')
+                        || dateLabel.includes('人数') || dateLabel.includes('营收')
+                        || dateLabel.includes('线路')) continue;
+
+                    const dateStr = parseExcelDate(row[0]);
+                    if (!dateStr) {
+                        console.warn(`[Excel解析] 第${i + 1}行日期无法识别: "${dateLabel}" (type=${typeof row[0]})`);
+                        continue;
+                    }
+
+                    const routeData: ParsedRouteData[] = COL_MAP.map(cfg => {
+                        const pax = safeNum(row[cfg.paxCol]);
+                        const rev = safeNum(row[cfg.revCol]);
+                        const def = ROUTE_DEFS.find(d => d.routeKey === cfg.routeKey)!;
+                        if (pax.anomaly) errors.push(`第${i + 1}行 ${def.label}人数列(${String.fromCharCode(65 + cfg.paxCol)}) 非数字: "${row[cfg.paxCol]}"`);
+                        if (rev.anomaly) errors.push(`第${i + 1}行 ${def.label}营收列(${String.fromCharCode(65 + cfg.revCol)}) 非数字: "${row[cfg.revCol]}"`);
+                        return {
+                            routeKey: cfg.routeKey,
+                            label: def.label,
+                            passengers: pax.value,
+                            revenue: rev.value,
+                            hasAnomaly: pax.anomaly || rev.anomaly,
+                        };
+                    });
+
+                    const totalRevenue = routeData.reduce((s, r) => s + r.revenue, 0);
+                    const totalPassengers = routeData.reduce((s, r) => s + r.passengers, 0);
+                    // 跳过全0行（未来空白日期）
+                    if (totalRevenue === 0 && totalPassengers === 0) continue;
+                    results.push({ dateStr, dateLabel, routes: routeData, totalRevenue, totalPassengers });
+                }
+
+                if (errors.length > 0) {
+                    console.warn(`[Excel解析] ${errors.length} 处数据异常（已自动置0）:`);
+                    errors.forEach(e => console.warn('  ⚠', e));
+                }
+                console.log(`[Excel解析] 成功解析 ${results.length} 天数据`);
+
+                resolve(results);
+            } catch (e) {
+                console.error('[Excel解析] 致命错误:', e);
+                reject(e);
+            }
+        };
+        reader.onerror = reject;
+        reader.readAsArrayBuffer(file);
+    });
+}
+
+function downloadTemplate() {
+    const header1 = ['日期', '星期', '湘乡线', '', '花石线', '', '石鼓线', '', '201线', '', '黄花机场', ''];
+    const header2 = ['', '', '人数', '营收', '人数', '营收', '人数', '营收', '人数', '营收', '人数', '营收'];
+    const sample1 = ['3月1日', '星期六', 174, 2385, 193, 3810, 185, 4585, 0, 1727, 55, 3272];
+    const sample2 = ['3月2日', '星期日', 195, 2767, 189, 3710, 277, 6665, 0, 1962, 66, 3982];
+    const ws = XLSX.utils.aoa_to_sheet([header1, header2, sample1, sample2]);
+    ws['!merges'] = [
+        { s: { r: 0, c: 2 }, e: { r: 0, c: 3 } },
+        { s: { r: 0, c: 4 }, e: { r: 0, c: 5 } },
+        { s: { r: 0, c: 6 }, e: { r: 0, c: 7 } },
+        { s: { r: 0, c: 8 }, e: { r: 0, c: 9 } },
+        { s: { r: 0, c: 10 }, e: { r: 0, c: 11 } },
+    ];
+    ws['!cols'] = [{ wch: 10 }, { wch: 8 }, ...Array(10).fill({ wch: 8 })];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '导入模板');
+    const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'binary' });
+    // Convert binary string to ArrayBuffer
+    const buf = new ArrayBuffer(wbout.length);
+    const view = new Uint8Array(buf);
+    for (let i = 0; i < wbout.length; i++) view[i] = wbout.charCodeAt(i) & 0xFF;
+    const blob = new Blob([buf], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '公营车营收导入模板.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+}
+
+/** 写入 daily_summary 供 Dashboard 全局指标卡片读取 */
+function writeDailySummary(dateStr: string, totalRev: number, totalPax: number) {
+    const key = `daily_summary_${dateStr}`;
+    const existing = localStorage.getItem(key);
+    let obj: any = {};
+    if (existing) { try { obj = JSON.parse(existing); } catch { } }
+    obj.todayRevenue = totalRev;
+    obj.todayPassengers = totalPax;
+    if (!obj.quarterlyTarget) obj.quarterlyTarget = 20000000;
+    if (!obj.boxOfficeRevenue) obj.boxOfficeRevenue = 0;
+    if (!obj.boxOfficePassengers) obj.boxOfficePassengers = 0;
+    if (!obj.todayDispatch) obj.todayDispatch = 0;
+    localStorage.setItem(key, JSON.stringify(obj));
+}
+
+/** 删除某日期的全部数据（线路记录 + 全局汇总） */
+function purgeDate(dateStr: string) {
+    // 1. 从 operation_console_records 中移除该日期所有记录
+    const records = loadRecords();
+    const filtered = records.filter(r => r.date !== dateStr);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+    // 2. 删除 daily_summary
+    localStorage.removeItem(`daily_summary_${dateStr}`);
+    // 3. 触发 Dashboard 刷新
+    window.dispatchEvent(new Event('console-data-updated'));
+    window.dispatchEvent(new Event('storage'));
+}
+
+// 导入历史追踪键
+const IMPORT_HISTORY_KEY = 'excel_import_history';
+interface ImportHistoryItem { dateStr: string; totalRevenue: number; totalPassengers: number; importedAt: string; }
+function loadImportHistory(): ImportHistoryItem[] {
+    try { const r = localStorage.getItem(IMPORT_HISTORY_KEY); return r ? JSON.parse(r) : []; } catch { return []; }
+}
+function saveImportHistory(items: ImportHistoryItem[]) {
+    localStorage.setItem(IMPORT_HISTORY_KEY, JSON.stringify(items.slice(0, 500)));
+}
+
+function ExcelImporter({ onImportDone }: { onImportDone: () => void }) {
+    const [isDragging, setIsDragging] = useState(false);
+    const [parsed, setParsed] = useState<ParsedRow[] | null>(null);
+    const [fileName, setFileName] = useState('');
+    const [importing, setImporting] = useState(false);
+    const [importResult, setImportResult] = useState<string | null>(null);
+    const [importHistory, setImportHistory] = useState<ImportHistoryItem[]>(() => loadImportHistory());
+
+    const refreshImportHistory = useCallback(() => setImportHistory(loadImportHistory()), []);
+
+    const handleFile = useCallback(async (file: File) => {
+        setFileName(file.name);
+        setImportResult(null);
+        try {
+            const data = await parseExcelFile(file);
+            setParsed(data);
+        } catch {
+            setParsed(null);
+            setImportResult('⚠️ 文件解析失败，请检查文件格式');
+        }
+    }, []);
+
+    const onDrop = useCallback((e: React.DragEvent) => {
+        e.preventDefault(); setIsDragging(false);
+        const file = e.dataTransfer.files[0];
+        if (file) handleFile(file);
+    }, [handleFile]);
+
+    const onFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file) handleFile(file);
+    }, [handleFile]);
+
+    const handleConfirmImport = useCallback(() => {
+        if (!parsed || parsed.length === 0) return;
+        setImporting(true);
+
+        let routeCount = 0;
+        const historyItems: ImportHistoryItem[] = [];
+
+        for (const row of parsed) {
+            // 写入各线路到 operation_console_records
+            for (const rd of row.routes) {
+                const cfg = BUS_LINE_CONFIG[rd.routeKey];
+                const record: SubmittedRecord = {
+                    routeKey: rd.routeKey,
+                    routeName: cfg.name,
+                    date: row.dateStr,
+                    passengerCount: Math.round(rd.passengers),
+                    vehicleCount: 0,
+                    seats: cfg.defaultSeats,
+                    trips: cfg.trips,
+                    totalCapacity: 0,
+                    revenue: rd.revenue,
+                    energyCost: 0,
+                    loadRate: 0,
+                    overtimeList: [],
+                    notes: 'Excel导入',
+                    timestamp: new Date().toISOString(),
+                };
+                upsertRecord(record);
+                routeCount++;
+            }
+
+            // 写入 daily_summary 供 Dashboard 大卡片使用
+            writeDailySummary(row.dateStr, row.totalRevenue, row.totalPassengers);
+
+            historyItems.push({
+                dateStr: row.dateStr,
+                totalRevenue: row.totalRevenue,
+                totalPassengers: row.totalPassengers,
+                importedAt: new Date().toISOString(),
+            });
+        }
+
+        // 保存导入历史
+        const existing = loadImportHistory();
+        const merged = [...historyItems, ...existing.filter(h => !historyItems.some(n => n.dateStr === h.dateStr))];
+        saveImportHistory(merged);
+        refreshImportHistory();
+
+        setImporting(false);
+        setImportResult(`✅ 成功导入 ${parsed.length} 天 × ${routeCount} 条记录，大屏已同步！`);
+        onImportDone();
+    }, [parsed, onImportDone, refreshImportHistory]);
+
+    const handleDeleteDate = useCallback((dateStr: string) => {
+        if (!confirm(`确定要删除 ${dateStr} 的全部数据吗？\n此操作不可恢复！`)) return;
+        purgeDate(dateStr);
+        const hist = loadImportHistory().filter(h => h.dateStr !== dateStr);
+        saveImportHistory(hist);
+        refreshImportHistory();
+        onImportDone();
+    }, [onImportDone, refreshImportHistory]);
+
+    const anomalyCount = parsed?.reduce((s, r) => s + r.routes.filter(x => x.hasAnomaly).length, 0) ?? 0;
+
+    return (
+        <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6 mb-6"
+        >
+            {/* 头部 */}
+            <div className="flex items-center justify-between mb-4">
+                <h2 className="text-base font-bold tracking-wide flex items-center gap-2">
+                    <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
+                    Excel 报表导入
+                </h2>
+                <div className="flex items-center gap-2">
+                    <button onClick={downloadTemplate}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/20 border border-blue-500/30 text-blue-400 text-xs font-medium hover:bg-blue-600/30 transition-all cursor-pointer">
+                        ⬇ 下载新版导入模板
+                    </button>
+                    {parsed && (
+                        <button onClick={() => { setParsed(null); setFileName(''); setImportResult(null); }}
+                            className="text-gray-500 hover:text-gray-300 transition-colors p-1 cursor-pointer">
+                            <X className="w-4 h-4" />
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            {/* 拖拽上传区 */}
+            {!parsed && (
+                <div
+                    onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={onDrop}
+                    className={`border-2 border-dashed rounded-xl p-8 text-center transition-all cursor-pointer
+                        ${isDragging
+                            ? 'border-emerald-400 bg-emerald-500/10 shadow-[0_0_30px_rgba(52,211,153,0.15)]'
+                            : 'border-white/10 hover:border-white/20 hover:bg-white/[0.02]'
+                        }`}
+                >
+                    <input type="file" accept=".xlsx,.xls,.csv" onChange={onFileSelect}
+                        className="hidden" id="excel-file-input" />
+                    <label htmlFor="excel-file-input" className="cursor-pointer">
+                        <Upload className={`w-8 h-8 mx-auto mb-2 ${isDragging ? 'text-emerald-400' : 'text-gray-600'}`} />
+                        <p className="text-sm text-gray-400">
+                            拖拽 Excel 到此处，或 <span className="text-emerald-400 underline">点击选择文件</span>
+                        </p>
+                        <p className="text-[10px] text-gray-600 mt-1">支持 .xlsx / .xls / .csv · 兼容原始统计表和新版模板</p>
+                    </label>
+                </div>
+            )}
+
+            {/* 解析预览表 */}
+            {parsed && parsed.length > 0 && (
+                <div className="space-y-4">
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
+                        <span>📄 {fileName}</span>
+                        <span>• 解析到 <strong className="text-white">{parsed.length}</strong> 天数据</span>
+                        {anomalyCount > 0 && (
+                            <span className="text-amber-400 flex items-center gap-1">
+                                <AlertTriangle className="w-3 h-3" /> {anomalyCount} 处异常（已置0）
+                            </span>
+                        )}
+                    </div>
+                    <div className="overflow-x-auto rounded-xl border border-white/10 max-h-[300px]">
+                        <table className="w-full text-xs">
+                            <thead className="sticky top-0 z-10">
+                                <tr className="bg-[#0b1021] text-gray-400">
+                                    <th className="text-left p-2.5 whitespace-nowrap">日期</th>
+                                    {ROUTE_DEFS.map(r => (
+                                        <th key={r.routeKey} className="text-right p-2.5 whitespace-nowrap" colSpan={2}>{r.label}</th>
+                                    ))}
+                                    <th className="text-right p-2.5 whitespace-nowrap text-emerald-400">合计</th>
+                                </tr>
+                                <tr className="bg-[#0b1021]/80 text-gray-500 text-[10px]">
+                                    <th></th>
+                                    {ROUTE_DEFS.map(r => (<>
+                                        <th key={r.routeKey + '_p'} className="text-right p-1 whitespace-nowrap">人数</th>
+                                        <th key={r.routeKey + '_r'} className="text-right p-1 whitespace-nowrap">营收</th>
+                                    </>))}
+                                    <th className="text-right p-1 whitespace-nowrap">营收</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {parsed.map((row, i) => (
+                                    <tr key={i} className="border-t border-white/5 hover:bg-white/[0.02]">
+                                        <td className="p-2.5 text-gray-300 whitespace-nowrap">{row.dateStr}</td>
+                                        {row.routes.map(r => (<>
+                                            <td key={r.routeKey + '_p'} className={`p-2.5 text-right font-mono whitespace-nowrap ${r.hasAnomaly ? 'text-amber-400' : 'text-gray-400'} ${r.passengers <= 0 ? 'text-gray-700' : ''}`}>
+                                                {Math.round(r.passengers)}
+                                            </td>
+                                            <td key={r.routeKey + '_r'} className={`p-2.5 text-right font-mono whitespace-nowrap ${r.hasAnomaly ? 'text-amber-400 bg-amber-500/5' : 'text-gray-200'} ${r.revenue <= 0 ? 'text-gray-700' : ''}`}>
+                                                ¥{r.revenue.toLocaleString()}
+                                            </td>
+                                        </>))}
+                                        <td className="p-2.5 text-right font-mono whitespace-nowrap text-emerald-300 font-semibold">
+                                            ¥{row.totalRevenue.toLocaleString()}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div className="flex items-center gap-3">
+                        <button onClick={handleConfirmImport} disabled={importing}
+                            className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 text-white font-bold text-sm shadow-lg shadow-emerald-900/40 hover:shadow-emerald-500/30 hover:scale-[1.02] transition-all disabled:opacity-50 cursor-pointer">
+                            {importing ? '导入中...' : `✅ 确认导入 ${parsed.length} 天数据`}
+                        </button>
+                        <button onClick={() => { setParsed(null); setFileName(''); }}
+                            className="px-4 py-3 rounded-xl bg-white/5 text-gray-400 hover:text-white hover:bg-white/10 transition-all text-sm cursor-pointer">
+                            取消
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {parsed && parsed.length === 0 && (
+                <p className="text-amber-400 text-sm mt-2">⚠️ 未解析到有效数据，请检查日期格式（如"3月1日"）</p>
+            )}
+
+            {importResult && (
+                <p className={`text-sm mt-3 ${importResult.startsWith('✅') ? 'text-emerald-400' : 'text-amber-400'}`}>
+                    {importResult}
+                </p>
+            )}
+
+            {/* 后悔药：历史导入记录 */}
+            {importHistory.length > 0 && (
+                <div className="mt-6 pt-5 border-t border-white/10">
+                    <h3 className="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2">
+                        📋 历史导入记录
+                        <span className="text-xs text-gray-500 font-normal">（{importHistory.length} 条）</span>
+                    </h3>
+                    <div className="overflow-x-auto rounded-xl border border-white/10 max-h-[200px]">
+                        <table className="w-full text-xs">
+                            <thead className="sticky top-0 z-10">
+                                <tr className="bg-[#0b1021] text-gray-400">
+                                    <th className="text-left p-2.5">日期</th>
+                                    <th className="text-right p-2.5">总营收</th>
+                                    <th className="text-right p-2.5">总人数</th>
+                                    <th className="text-right p-2.5">导入时间</th>
+                                    <th className="text-right p-2.5">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {importHistory.map((h, i) => (
+                                    <tr key={i} className="border-t border-white/5 hover:bg-white/[0.02]">
+                                        <td className="p-2.5 text-gray-300">{h.dateStr}</td>
+                                        <td className="p-2.5 text-right font-mono text-yellow-300">¥{h.totalRevenue.toLocaleString()}</td>
+                                        <td className="p-2.5 text-right font-mono text-emerald-300">{Math.round(h.totalPassengers)} 人</td>
+                                        <td className="p-2.5 text-right text-gray-500">{new Date(h.importedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
+                                        <td className="p-2.5 text-right">
+                                            <button onClick={() => handleDeleteDate(h.dateStr)}
+                                                className="text-red-400/50 hover:text-red-400 hover:bg-red-500/10 transition-all p-1 rounded-lg cursor-pointer"
+                                                title={`删除 ${h.dateStr} 的全部数据`}>
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+        </motion.div>
+    );
+}
+
 
 // ============================================================
 // 左侧线路缩略卡片
@@ -237,6 +733,7 @@ export default function OperationConsole() {
     });
     const [submitState, setSubmitState] = useState<'idle' | 'success'>('idle');
     const [history, setHistory] = useState<SubmittedRecord[]>(() => loadRecords());
+    const [showImporter, setShowImporter] = useState(false);
 
     const refreshHistory = () => setHistory(loadRecords());
 
@@ -379,9 +876,26 @@ export default function OperationConsole() {
             </header>
 
             <main className="max-w-7xl mx-auto px-4 md:px-8 py-6 md:py-10">
-                <h1 className="md:hidden text-xl font-bold mb-6 tracking-wide bg-gradient-to-r from-gray-100 to-gray-400 bg-clip-text text-transparent">
-                    运营数据填报台
-                </h1>
+                <div className="flex items-center justify-between mb-6">
+                    <h1 className="md:hidden text-xl font-bold tracking-wide bg-gradient-to-r from-gray-100 to-gray-400 bg-clip-text text-transparent">
+                        运营数据填报台
+                    </h1>
+                    {!showImporter && (
+                        <button
+                            onClick={() => setShowImporter(true)}
+                            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600/20 border border-emerald-500/30 text-emerald-400 text-sm font-medium hover:bg-emerald-600/30 hover:scale-[1.02] transition-all cursor-pointer"
+                        >
+                            <FileSpreadsheet className="w-4 h-4" />
+                            Excel 报表导入
+                        </button>
+                    )}
+                </div>
+
+                <AnimatePresence>
+                    {showImporter && (
+                        <ExcelImporter onImportDone={() => { refreshHistory(); }} />
+                    )}
+                </AnimatePresence>
 
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
                     {/* 左侧 */}
