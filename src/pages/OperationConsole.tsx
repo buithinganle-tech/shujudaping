@@ -1,6 +1,6 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Zap, Fuel, Users, Send, CheckCircle, AlertTriangle, Truck, Plus, Trash2, CalendarDays, Upload, FileSpreadsheet, X } from 'lucide-react';
+import { ArrowLeft, Zap, Fuel, Users, Send, CheckCircle, AlertTriangle, Truck, Plus, Trash2, CalendarDays, Upload, FileSpreadsheet, X, Save } from 'lucide-react';
 import { BUS_LINE_CONFIG, type RouteKey, toDateStr } from './Dashboard';
 import { motion, AnimatePresence } from 'framer-motion';
 import * as XLSX from 'xlsx';
@@ -309,8 +309,24 @@ function ExcelImporter({ onImportDone }: { onImportDone: () => void }) {
     const [importing, setImporting] = useState(false);
     const [importResult, setImportResult] = useState<string | null>(null);
     const [importHistory, setImportHistory] = useState<ImportHistoryItem[]>(() => loadImportHistory());
+    const [showClearModal, setShowClearModal] = useState(false);
 
     const refreshImportHistory = useCallback(() => setImportHistory(loadImportHistory()), []);
+
+    const handleClearAllHistory = useCallback(() => {
+        const keys = Object.keys(localStorage);
+        keys.forEach(k => {
+            if (k.startsWith('daily_summary_') || k === STORAGE_KEY || k === IMPORT_HISTORY_KEY) {
+                localStorage.removeItem(k);
+            }
+        });
+        refreshImportHistory();
+        setShowClearModal(false);
+        setImportResult('✅ 历史数据已全部清空！');
+        onImportDone();
+        window.dispatchEvent(new Event('console-data-updated'));
+        window.dispatchEvent(new Event('storage'));
+    }, [refreshImportHistory, onImportDone]);
 
     const handleFile = useCallback(async (file: File) => {
         setFileName(file.name);
@@ -346,19 +362,29 @@ function ExcelImporter({ onImportDone }: { onImportDone: () => void }) {
             // 写入各线路到 operation_console_records
             for (const rd of row.routes) {
                 const cfg = BUS_LINE_CONFIG[rd.routeKey];
+                const vCount = cfg.defaultVehicles;
+                const regularCap = vCount * cfg.defaultSeats * cfg.trips * 2;
+                const ot = cfg.overtimeVehicles;
+                const overtimeCap = ot ? ot.count * ot.seats * ot.trips * 2 : 0;
+                const totalCap = regularCap + overtimeCap;
+                const pax = Math.round(rd.passengers);
+                const lr = totalCap > 0 ? Math.round((pax / totalCap) * 100) : 0;
+                const overtimeList = ot
+                    ? Array.from({ length: ot.count }, () => ({ seats: ot.seats, trips: ot.trips }))
+                    : [];
                 const record: SubmittedRecord = {
                     routeKey: rd.routeKey,
                     routeName: cfg.name,
                     date: row.dateStr,
-                    passengerCount: Math.round(rd.passengers),
-                    vehicleCount: 0,
+                    passengerCount: pax,
+                    vehicleCount: vCount,
                     seats: cfg.defaultSeats,
                     trips: cfg.trips,
-                    totalCapacity: 0,
+                    totalCapacity: totalCap,
                     revenue: rd.revenue,
                     energyCost: 0,
-                    loadRate: 0,
-                    overtimeList: [],
+                    loadRate: lr,
+                    overtimeList,
                     notes: 'Excel导入',
                     timestamp: new Date().toISOString(),
                 };
@@ -501,6 +527,13 @@ function ExcelImporter({ onImportDone }: { onImportDone: () => void }) {
                             </tbody>
                         </table>
                     </div>
+                    <div className="mb-4 flex items-start gap-2 bg-blue-500/10 border border-blue-500/20 text-blue-300 px-4 py-3 rounded-xl text-xs">
+                        <span className="text-base leading-none">💡</span>
+                        <p className="leading-snug">
+                            系统已根据预设运力自动补全实载率。<br />
+                            <strong className="text-blue-200">注意：本次导入将智能合并/覆盖同一日期的已有数据。</strong>
+                        </p>
+                    </div>
                     <div className="flex items-center gap-3">
                         <button onClick={handleConfirmImport} disabled={importing}
                             className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 text-white font-bold text-sm shadow-lg shadow-emerald-900/40 hover:shadow-emerald-500/30 hover:scale-[1.02] transition-all disabled:opacity-50 cursor-pointer">
@@ -527,10 +560,17 @@ function ExcelImporter({ onImportDone }: { onImportDone: () => void }) {
             {/* 后悔药：历史导入记录 */}
             {importHistory.length > 0 && (
                 <div className="mt-6 pt-5 border-t border-white/10">
-                    <h3 className="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2">
-                        📋 历史导入记录
-                        <span className="text-xs text-gray-500 font-normal">（{importHistory.length} 条）</span>
-                    </h3>
+                    <div className="flex items-center justify-between mb-3">
+                        <h3 className="text-sm font-semibold text-gray-300 flex items-center gap-2">
+                            📋 历史导入记录
+                            <span className="text-xs text-gray-500 font-normal">（{importHistory.length} 条）</span>
+                        </h3>
+                        <button onClick={() => setShowClearModal(true)}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-medium hover:bg-red-500/20 hover:text-red-300 transition-all cursor-pointer">
+                            <Trash2 className="w-3.5 h-3.5" />
+                            清空所有记录
+                        </button>
+                    </div>
                     <div className="overflow-x-auto rounded-xl border border-white/10 max-h-[200px]">
                         <table className="w-full text-xs">
                             <thead className="sticky top-0 z-10">
@@ -563,10 +603,194 @@ function ExcelImporter({ onImportDone }: { onImportDone: () => void }) {
                     </div>
                 </div>
             )}
+
+            {/* 一键清空二次确认弹窗 */}
+            <AnimatePresence>
+                {showClearModal && (
+                    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+                        <motion.div
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            onClick={() => setShowClearModal(false)}
+                            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+                        />
+                        <motion.div
+                            initial={{ opacity: 0, scale: 0.95, y: 20 }}
+                            animate={{ opacity: 1, scale: 1, y: 0 }}
+                            exit={{ opacity: 0, scale: 0.95, y: 20 }}
+                            className="relative w-full max-w-sm bg-[#0b1021] border border-red-500/30 rounded-2xl shadow-[0_0_50px_rgba(239,68,68,0.15)] overflow-hidden"
+                        >
+                            <div className="p-6">
+                                <div className="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center mb-4 mx-auto text-red-500">
+                                    <AlertTriangle className="w-6 h-6" />
+                                </div>
+                                <h3 className="text-lg font-bold text-center text-white mb-2">警告：危险操作</h3>
+                                <p className="text-sm text-gray-400 text-center mb-6 leading-relaxed">
+                                    此操作将<strong className="text-red-400">永久彻底物理删除</strong>系统中所有的报表数据、手动填报数据及导入历史。大屏也将随之全局清零。
+                                    <br /><br />
+                                    您确定要继续吗？
+                                </p>
+                                <div className="flex gap-3">
+                                    <button
+                                        onClick={() => setShowClearModal(false)}
+                                        className="flex-1 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-sm font-medium transition-colors cursor-pointer"
+                                    >
+                                        取消，点错了
+                                    </button>
+                                    <button
+                                        onClick={handleClearAllHistory}
+                                        className="flex-1 py-2.5 rounded-xl bg-red-500/20 hover:bg-red-500/40 border border-red-500/30 text-red-400 font-bold text-sm transition-all shadow-[0_0_15px_rgba(239,68,68,0.2)] cursor-pointer"
+                                    >
+                                        我已知晓风险并清空
+                                    </button>
+                                </div>
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
         </motion.div>
     );
 }
 
+// ============================================================
+// 昨日核心指标补录面板
+// ============================================================
+function GlobalMetricsPanel() {
+    const getYesterday = () => {
+        const d = new Date();
+        d.setDate(d.getDate() - 1);
+        return toDateStr(d);
+    };
+    const [metricsDate, setMetricsDate] = useState(getYesterday);
+    const storageKey = `daily_summary_${metricsDate}`;
+    const [fields, setFields] = useState({
+        quarterlyTarget: '400',
+        boxOfficeRevenue: '',
+        boxOfficePassengers: '',
+        todayDispatch: '',
+    });
+    const [saveState, setSaveState] = useState<'idle' | 'saved'>('idle');
+
+    useEffect(() => {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+            try {
+                const obj = JSON.parse(raw);
+                setFields({
+                    quarterlyTarget: obj.quarterlyTarget ? String(Math.round(Number(obj.quarterlyTarget) / 10000)) : '400',
+                    boxOfficeRevenue: obj.boxOfficeRevenue ? String(obj.boxOfficeRevenue) : '',
+                    boxOfficePassengers: obj.boxOfficePassengers ? String(obj.boxOfficePassengers) : '',
+                    todayDispatch: obj.todayDispatch ? String(obj.todayDispatch) : '',
+                });
+            } catch { setFields({ quarterlyTarget: '400', boxOfficeRevenue: '', boxOfficePassengers: '', todayDispatch: '' }); }
+        } else {
+            setFields({ quarterlyTarget: '400', boxOfficeRevenue: '', boxOfficePassengers: '', todayDispatch: '' });
+        }
+        setSaveState('idle');
+    }, [storageKey]);
+
+    const handleChange = (key: keyof typeof fields) => (e: React.ChangeEvent<HTMLInputElement>) => {
+        setFields(prev => ({ ...prev, [key]: e.target.value }));
+        if (saveState === 'saved') setSaveState('idle');
+    };
+
+    const handleSave = () => {
+        let existing: any = {};
+        const raw = localStorage.getItem(storageKey);
+        if (raw) { try { existing = JSON.parse(raw); } catch { } }
+
+        existing.quarterlyTarget = (parseFloat(fields.quarterlyTarget) || 400) * 10000;
+        existing.boxOfficeRevenue = parseFloat(fields.boxOfficeRevenue) || 0;
+        existing.boxOfficePassengers = parseInt(fields.boxOfficePassengers) || 0;
+        existing.todayDispatch = parseInt(fields.todayDispatch) || 0;
+
+        if (existing.todayRevenue === undefined) existing.todayRevenue = 0;
+        if (existing.todayPassengers === undefined) existing.todayPassengers = 0;
+
+        localStorage.setItem(storageKey, JSON.stringify(existing));
+        window.dispatchEvent(new Event('console-data-updated'));
+        window.dispatchEvent(new Event('storage'));
+        setSaveState('saved');
+        setTimeout(() => setSaveState('idle'), 2500);
+    };
+
+    const inputCls = "w-full bg-white/[0.04] border border-white/10 rounded-xl px-4 py-3 text-white placeholder-gray-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 focus:bg-white/[0.06] transition-all text-sm [color-scheme:dark]";
+
+    return (
+        <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-6 bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-5"
+        >
+            <div className="flex items-center justify-between mb-4">
+                <h2 className="text-sm font-semibold text-gray-200 tracking-wide flex items-center gap-2">
+                    📊 昨日核心指标补录
+                    <span className="text-xs text-gray-500 font-normal">（票房 · 发班 · 目标额）</span>
+                </h2>
+                <div className="flex items-center gap-2">
+                    <CalendarDays className="w-4 h-4 text-gray-500" />
+                    <input
+                        type="date"
+                        value={metricsDate}
+                        onChange={(e) => setMetricsDate(e.target.value)}
+                        className="bg-white/[0.04] border border-white/10 rounded-xl px-3 py-1.5 text-xs text-gray-300 focus:outline-none focus:border-cyan-500/50 [color-scheme:dark]"
+                    />
+                </div>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                <div className="flex flex-col gap-1.5">
+                    <label className="text-xs text-gray-400">季度总目标</label>
+                    <div className="relative">
+                        <input type="number" value={fields.quarterlyTarget} onChange={handleChange('quarterlyTarget')} placeholder="400" className={inputCls} />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-gray-500">万</span>
+                    </div>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                    <label className="text-xs text-gray-400">昨日票房营收</label>
+                    <div className="relative">
+                        <input type="number" value={fields.boxOfficeRevenue} onChange={handleChange('boxOfficeRevenue')} placeholder="0" className={inputCls} />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-gray-500">元</span>
+                    </div>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                    <label className="text-xs text-gray-400">昨日票房人数</label>
+                    <div className="relative">
+                        <input type="number" value={fields.boxOfficePassengers} onChange={handleChange('boxOfficePassengers')} placeholder="0" className={inputCls} />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-gray-500">人</span>
+                    </div>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                    <label className="text-xs text-gray-400">昨日发班趟次</label>
+                    <div className="relative">
+                        <input type="number" value={fields.todayDispatch} onChange={handleChange('todayDispatch')} placeholder="0" className={inputCls} />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-gray-500">趟</span>
+                    </div>
+                </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+                <button onClick={handleSave}
+                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 text-white font-semibold text-sm shadow-lg shadow-cyan-900/30 hover:shadow-cyan-500/30 hover:scale-[1.02] transition-all cursor-pointer"
+                >
+                    <Save className="w-4 h-4" />
+                    保存核心指标
+                </button>
+                <AnimatePresence>
+                    {saveState === 'saved' && (
+                        <motion.span initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}
+                            className="flex items-center gap-1 text-emerald-400 text-xs"
+                        >
+                            <CheckCircle className="w-3.5 h-3.5" /> 已保存并同步大屏
+                        </motion.span>
+                    )}
+                </AnimatePresence>
+            </div>
+        </motion.div>
+    );
+}
 
 // ============================================================
 // 左侧线路缩略卡片
@@ -876,6 +1100,9 @@ export default function OperationConsole() {
             </header>
 
             <main className="max-w-7xl mx-auto px-4 md:px-8 py-6 md:py-10">
+                {/* 昨日核心指标补录 */}
+                <GlobalMetricsPanel />
+
                 <div className="flex items-center justify-between mb-6">
                     <h1 className="md:hidden text-xl font-bold tracking-wide bg-gradient-to-r from-gray-100 to-gray-400 bg-clip-text text-transparent">
                         运营数据填报台

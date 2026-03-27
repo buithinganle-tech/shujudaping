@@ -8,11 +8,11 @@ import AddWidgetModal from '../components/AddWidgetModal';
 // 1. 硬核业务配置文件 (Persistent Config) — 刷新不复原
 // ============================================================
 export const BUS_LINE_CONFIG = {
-    huashi: { name: '花石', nameEn: 'Huashi', defaultSeats: 8, seatOptions: [8, 18] as readonly number[], trips: 3, fuelType: 'electric' as const, baseRevenue: 12000, lastYearFuel: 800, dailyEnergyCost: 120 },
-    xiangxiang: { name: '湘乡', nameEn: 'Xiangxiang', defaultSeats: 18, seatOptions: null, trips: 3, fuelType: 'electric' as const, baseRevenue: 11000, lastYearFuel: 750, dailyEnergyCost: 150 },
-    shigu: { name: '石鼓', nameEn: 'Shigu', defaultSeats: 13, seatOptions: [13, 16] as readonly number[], trips: 2, fuelType: 'diesel' as const, baseRevenue: 9000, lastYearFuel: null, dailyEnergyCost: 280 },
-    route201: { name: '201路', nameEn: 'Route 201', defaultSeats: 12, seatOptions: null, trips: 2, fuelType: 'electric' as const, baseRevenue: 8000, lastYearFuel: 600, dailyEnergyCost: 100 },
-    huanghua: { name: '黄花机场', nameEn: 'Huanghua Airport', defaultSeats: 6, seatOptions: null, trips: 2, fuelType: 'diesel' as const, baseRevenue: 6000, lastYearFuel: null, dailyEnergyCost: 350 },
+    huashi: { name: '花石', nameEn: 'Huashi', defaultSeats: 8, seatOptions: [8, 18] as readonly number[], trips: 3, defaultVehicles: 8, overtimeVehicles: null, fuelType: 'electric' as const, baseRevenue: 12000, lastYearFuel: 800, dailyEnergyCost: 120 },
+    xiangxiang: { name: '湘乡', nameEn: 'Xiangxiang', defaultSeats: 17, seatOptions: null, trips: 3, defaultVehicles: 8, overtimeVehicles: null, fuelType: 'electric' as const, baseRevenue: 11000, lastYearFuel: 750, dailyEnergyCost: 150 },
+    shigu: { name: '石鼓', nameEn: 'Shigu', defaultSeats: 16, seatOptions: [13, 16] as readonly number[], trips: 2, defaultVehicles: 6, overtimeVehicles: { count: 2, seats: 12, trips: 2 } as const, fuelType: 'diesel' as const, baseRevenue: 9000, lastYearFuel: null, dailyEnergyCost: 280 },
+    route201: { name: '201路', nameEn: 'Route 201', defaultSeats: 12, seatOptions: null, trips: 2, defaultVehicles: 5, overtimeVehicles: null, fuelType: 'electric' as const, baseRevenue: 8000, lastYearFuel: 600, dailyEnergyCost: 100 },
+    huanghua: { name: '黄花机场', nameEn: 'Huanghua Airport', defaultSeats: 6, seatOptions: null, trips: 2, defaultVehicles: 5, overtimeVehicles: null, fuelType: 'diesel' as const, baseRevenue: 6000, lastYearFuel: null, dailyEnergyCost: 350 },
 } as const;
 
 export type RouteKey = keyof typeof BUS_LINE_CONFIG;
