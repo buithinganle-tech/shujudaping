@@ -75,3 +75,18 @@ VITE_SUPABASE_KEY=your_supabase_anon_key
 - 技术架构: `docs/Design.md`
 - 用户操作: `docs/UserGuide.md`
 - Agent 运行规则: `AGENT.md`
+
+## 结构治理进度
+
+**当前状态**：第一阶段（类型治理）已完成 ✅
+
+| 阶段 | 状态 | 进度 |
+|------|------|------|
+| 第一阶段：类型治理 | ✅ 已完成 | any 类型 33→0 处 |
+| 第二阶段：大文件拆分 | ⏳ 未开始 | Dashboard.tsx、OperationConsole.tsx 拆分 |
+| 第三阶段：状态治理 | ⏳ 未开始 | React Hooks 问题修复 |
+| 第四阶段：性能优化 | ⏳ 未开始 | 懒加载、虚拟化、防抖 |
+
+**成果**：
+- 新建 `src/types/domain.ts` 统一类型定义
+- 扩展 `src/types/supabase.ts` 添加 `custom_metrics` 字段

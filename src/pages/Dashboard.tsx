@@ -1,99 +1,123 @@
-import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
+﻿import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import { Home, Compass, Calendar, MessageSquare, PieChart, Settings, Lock, Unlock, Plus } from 'lucide-react';
 import ReactECharts from 'echarts-for-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import AddWidgetModal from '../components/AddWidgetModal';
+import { buildRoutesFromConfig, generateTimeSeriesData } from '../builders/dashboardData';
+import { BUS_LINE_CONFIG, ROUTE_COLORS, TIMELINE_DATA } from '../config/dashboard';
+import type {
+    RouteKey,
+    RouteData,
+    SubmittedRecord as ConsoleRecord,
+    ChartTab,
+} from '../types/domain';
+import { hexToRgba } from '../utils/color';
+import { getYesterdayStr, toDateStr } from '../utils/date';
 
-// ============================================================
-// 1. 硬核业务配置文件 (Persistent Config) — 刷新不复原
-// ============================================================
-export const BUS_LINE_CONFIG = {
-    huashi: { name: '花石', nameEn: 'Huashi', defaultSeats: 8, seatOptions: [8, 18] as readonly number[], trips: 3, defaultVehicles: 8, overtimeVehicles: null, fuelType: 'electric' as const, baseRevenue: 12000, lastYearFuel: 800, dailyEnergyCost: 120 },
-    xiangxiang: { name: '湘乡', nameEn: 'Xiangxiang', defaultSeats: 17, seatOptions: null, trips: 3, defaultVehicles: 8, overtimeVehicles: null, fuelType: 'electric' as const, baseRevenue: 11000, lastYearFuel: 750, dailyEnergyCost: 150 },
-    shigu: { name: '石鼓', nameEn: 'Shigu', defaultSeats: 16, seatOptions: [13, 16] as readonly number[], trips: 2, defaultVehicles: 6, overtimeVehicles: { count: 2, seats: 12, trips: 2 } as const, fuelType: 'diesel' as const, baseRevenue: 9000, lastYearFuel: null, dailyEnergyCost: 280 },
-    route201: { name: '201路', nameEn: 'Route 201', defaultSeats: 12, seatOptions: null, trips: 2, defaultVehicles: 5, overtimeVehicles: null, fuelType: 'electric' as const, baseRevenue: 8000, lastYearFuel: 600, dailyEnergyCost: 100 },
-    huanghua: { name: '黄花机场', nameEn: 'Huanghua Airport', defaultSeats: 6, seatOptions: null, trips: 2, defaultVehicles: 5, overtimeVehicles: null, fuelType: 'diesel' as const, baseRevenue: 6000, lastYearFuel: null, dailyEnergyCost: 350 },
-} as const;
-
-export type RouteKey = keyof typeof BUS_LINE_CONFIG;
-
-// ============================================================
-// 类型定义
-// ============================================================
-interface OvertimeEntry {
-    seats: number;
-    trips: number;
-}
-
-interface RouteData {
-    id: RouteKey;
+// ECharts types (简化版本，用于 callback 参数)
+type EChartsCallbackParam = {
     name: string;
-    nameEn: string;
-    seats: number;
-    fuelType: 'electric' | 'diesel';
-    baseRevenue: number;
-    currentEnergy: number;
-    lastYearFuel: number | null;
-    realtimePassengers: number;
-    revenueTrend: number;
-    revenue: number;
-    variance: number;
-    isWarning: boolean;
-    trips: number;
-    vehicleCount: number;
-    totalCapacity: number;
-    needExpansion: boolean;
-    overtimeList: OvertimeEntry[];
-    overtimeTotalVehicles: number;
-    overtimeTotalSeats: number;
-    hasSubmitted: boolean;
-}
+    value: number;
+    seriesName: string;
+    color: string | { colorStops: Array<{ color: string }> };
+    axisValue?: string;
+};
 
-// ============================================================
-// 读取填报端提交的记录（按日期筛选）
-// ============================================================
-interface ConsoleRecord {
-    routeKey: RouteKey;
-    date: string;              // YYYY-MM-DD
-    passengerCount: number;
-    vehicleCount: number;
-    seats: number;
-    trips: number;
-    totalCapacity: number;
-    revenue: number;
-    energyCost: number;
-    loadRate: number;
-    overtimeList: OvertimeEntry[];
-    timestamp: string;
-}
+type EChartsTooltipParams = EChartsCallbackParam | EChartsCallbackParam[];
 
-function getConsoleRecordsByDate(dateStr: string): Partial<Record<RouteKey, ConsoleRecord>> {
-    try {
-        const raw = localStorage.getItem('operation_console_records');
-        if (!raw) return {};
-        const all: ConsoleRecord[] = JSON.parse(raw);
-        const map: Partial<Record<RouteKey, ConsoleRecord>> = {};
-        for (const r of all) {
-            if (r.date === dateStr && !map[r.routeKey]) map[r.routeKey] = r;
-        }
-        return map;
-    } catch { return {}; }
-}
-
-export function toDateStr(d: Date): string {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-export function getYesterdayStr(): string {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    return toDateStr(d);
-}
+type EChartsSeriesItem = {
+    name: string;
+    data: number[];
+    type: 'line' | 'bar';
+    smooth?: boolean;
+    symbol?: string;
+    symbolSize?: number;
+    barWidth?: string;
+    barMaxWidth?: number;
+    itemStyle?: { color: string; borderRadius?: number[]; opacity?: number };
+    lineStyle?: { width?: number };
+    emphasis?: { itemStyle?: { shadowBlur?: number; shadowColor?: string }; focus?: string };
+    areaStyle?: { color: unknown };
+    markLine?: unknown;
+};
 
 function calculateDiff(todaySum: number, yesterdaySum: number): { diff: number; percent: number; isUp: boolean } {
     const diff = todaySum - yesterdaySum;
     const percent = yesterdaySum > 0 ? (diff / yesterdaySum) * 100 : 0;
     return { diff, percent, isUp: diff >= 0 };
+}
+
+function toTooltipArray(params: EChartsTooltipParams): EChartsCallbackParam[] {
+    return Array.isArray(params) ? params : [params];
+}
+
+function getTooltipColor(param: EChartsCallbackParam): string {
+    return typeof param.color === 'string' ? param.color : param.color.colorStops[0]?.color ?? '#ffffff';
+}
+
+type SummaryMetrics = {
+    quarterlyTarget: number;
+    todayRevenue: number;
+    todayPassengers: number;
+    boxOfficeRevenue: number;
+    boxOfficePassengers: number;
+    todayDispatch: number;
+};
+
+const EMPTY_SUMMARY_METRICS: SummaryMetrics = {
+    quarterlyTarget: 20000000,
+    todayRevenue: 0,
+    todayPassengers: 0,
+    boxOfficeRevenue: 0,
+    boxOfficePassengers: 0,
+    todayDispatch: 0,
+};
+
+function readSummaryMetrics(dateStr: string, _revision = 0): SummaryMetrics {
+    void _revision;
+    const storedSummary = localStorage.getItem(`daily_summary_${dateStr}`);
+    if (!storedSummary) return EMPTY_SUMMARY_METRICS;
+
+    try {
+        const parsed = JSON.parse(storedSummary);
+        return {
+            quarterlyTarget: Number(parsed.quarterlyTarget) || EMPTY_SUMMARY_METRICS.quarterlyTarget,
+            todayRevenue: Number(parsed.todayRevenue) || 0,
+            todayPassengers: Number(parsed.todayPassengers) || 0,
+            boxOfficeRevenue: Number(parsed.boxOfficeRevenue) || 0,
+            boxOfficePassengers: Number(parsed.boxOfficePassengers) || 0,
+            todayDispatch: Number(parsed.todayDispatch) || 0,
+        };
+    } catch (error) {
+        console.error('Failed to parse daily summary:', error);
+        return EMPTY_SUMMARY_METRICS;
+    }
+}
+
+function calculateYtdRevenue(dateStr: string, _revision = 0): number {
+    void _revision;
+    try {
+        const currentYear = new Date(dateStr).getFullYear();
+        let total = 0;
+        for (let i = 0; i < localStorage.length; i += 1) {
+            const key = localStorage.key(i);
+            if (!key || !key.startsWith('daily_summary_')) continue;
+
+            const summaryDate = key.replace('daily_summary_', '');
+            const dateYear = parseInt(summaryDate.split('-')[0], 10);
+            if (dateYear !== currentYear || summaryDate > dateStr) continue;
+
+            const raw = localStorage.getItem(key);
+            if (!raw) continue;
+
+            const parsed = JSON.parse(raw);
+            total += Number(parsed.todayRevenue) || 0;
+        }
+        return total;
+    } catch (error) {
+        console.error('YTD Calc error', error);
+        return 0;
+    }
 }
 
 const AnimatedNumber = ({ value, prefix = '', suffix = '', duration = 1500 }: { value: number; prefix?: string; suffix?: string; duration?: number }) => {
@@ -141,154 +165,6 @@ const DiffIndicator = ({ diff, percent, isUp, unit = '元' }: { diff: number; pe
 };
 
 // ============================================================
-// 从配置 + LocalStorage 填报数据生成展示数据
-// 1趟 = 来回，所有运力 ×2
-// ============================================================
-export function buildRoutesFromConfig(dateStr: string): RouteData[] {
-    const consoleRecords = getConsoleRecordsByDate(dateStr);
-
-    return (Object.entries(BUS_LINE_CONFIG) as [RouteKey, typeof BUS_LINE_CONFIG[RouteKey]][]).map(([key, cfg]) => {
-        const submitted = consoleRecords[key];
-
-        if (submitted) {
-            const seats = submitted.seats;
-            const vehicleCount = submitted.vehicleCount;
-            const overtimeList = submitted.overtimeList || [];
-            const totalCapacity = submitted.totalCapacity;
-            const realtimePassengers = submitted.passengerCount;
-            const loadRate = totalCapacity > 0 ? realtimePassengers / totalCapacity : 0;
-            const usingSmallSeats = cfg.seatOptions && seats === cfg.seatOptions[0];
-            const otTotalVehicles = overtimeList.length;
-            const otTotalSeats = overtimeList.reduce((sum, e) => sum + e.seats * e.trips * 2, 0);
-            return {
-                id: key,
-                name: cfg.name,
-                nameEn: cfg.nameEn,
-                seats,
-                fuelType: cfg.fuelType,
-                baseRevenue: cfg.baseRevenue,
-                currentEnergy: submitted.energyCost,
-                lastYearFuel: cfg.lastYearFuel as number | null,
-                realtimePassengers,
-                revenueTrend: submitted.revenue >= cfg.baseRevenue * 0.9 ? 1 : -1,
-                revenue: submitted.revenue,
-                variance: submitted.revenue > 0 ? -Math.round((1 - submitted.revenue / cfg.baseRevenue) * 100) : 0,
-                isWarning: false,
-                trips: cfg.trips,
-                vehicleCount,
-                totalCapacity,
-                needExpansion: loadRate > 0.95 && !!usingSmallSeats,
-                overtimeList,
-                overtimeTotalVehicles: otTotalVehicles,
-                overtimeTotalSeats: otTotalSeats,
-                hasSubmitted: true,
-            };
-        }
-
-        return {
-            id: key,
-            name: cfg.name,
-            nameEn: cfg.nameEn,
-            seats: cfg.defaultSeats,
-            fuelType: cfg.fuelType,
-            baseRevenue: cfg.baseRevenue,
-            currentEnergy: 0,
-            lastYearFuel: cfg.lastYearFuel as number | null,
-            realtimePassengers: 0,
-            revenueTrend: 0,
-            revenue: 0,
-            variance: 0,
-            isWarning: false,
-            trips: cfg.trips,
-            vehicleCount: 0,
-            totalCapacity: 0,
-            needExpansion: false,
-            overtimeList: [],
-            overtimeTotalVehicles: 0,
-            overtimeTotalSeats: 0,
-            hasSubmitted: false,
-        };
-    });
-}
-
-const initialRoutesData: RouteData[] = buildRoutesFromConfig(getYesterdayStr());
-
-// ============================================================
-// 拟真模拟数据生成器（7D / 30D）
-// ============================================================
-function generateTimeSeriesData(days: number) {
-    const routes = Object.entries(BUS_LINE_CONFIG) as [RouteKey, typeof BUS_LINE_CONFIG[RouteKey]][];
-    const labels: string[] = [];
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-
-    for (let i = days - 1; i >= 0; i--) {
-        const d = new Date(yesterday);
-        d.setDate(d.getDate() - i);
-        labels.push(`${d.getMonth() + 1}/${d.getDate()}`);
-    }
-
-    const revenueData: Record<string, number[]> = {};
-    const loadRateData: Record<string, number[]> = {};
-    const costData: Record<string, { current: number[]; lastYear: number[] }> = {};
-
-    routes.forEach(([key, cfg]) => {
-        const rev: number[] = [];
-        const load: number[] = [];
-        const costCurrent: number[] = [];
-        const costLastYear: number[] = [];
-        const isElectric = cfg.fuelType === 'electric';
-        // 机场线波动大，石鼓线中等，自营线相对稳定
-        const volatility = key === 'huanghua' ? 0.35 : (key === 'shigu' ? 0.25 : 0.12);
-
-        for (let i = 0; i < days; i++) {
-            // 营收：基准 ± 波动，周末(i%7==5||6)高20%
-            const isWeekend = (i % 7 === 5 || i % 7 === 6);
-            const weekendBonus = isWeekend ? 1.2 : 1.0;
-            const revBase = cfg.baseRevenue * weekendBonus;
-            rev.push(Math.round(revBase * (1 + (Math.random() - 0.5) * 2 * volatility)));
-
-            // 实载率
-            const baseLoad = key === 'shigu' ? 0.5 : (key === 'huanghua' ? 0.65 : 0.7);
-            const loadVal = Math.min(1.2, baseLoad * (1 + (Math.random() - 0.5) * 2 * volatility) * weekendBonus);
-            load.push(Math.round(loadVal * 100));
-
-            // 当前能耗
-            const energyBase = isElectric ? 350 : 900;
-            costCurrent.push(Math.round(energyBase * (1 + (Math.random() - 0.5) * 2 * volatility * 0.6)));
-
-            // 去年同期油耗 (所有线路去年都是油车)
-            const lastYearBase = (cfg.lastYearFuel as number | null) ?? (isElectric ? 800 : 1000);
-            costLastYear.push(Math.round(lastYearBase * (1 + (Math.random() - 0.5) * 2 * 0.15)));
-        }
-        revenueData[cfg.name] = rev;
-        loadRateData[cfg.name] = load;
-        costData[cfg.name] = { current: costCurrent, lastYear: costLastYear };
-    });
-
-    return { labels, revenueData, loadRateData, costData };
-}
-
-const timelineData = [
-    { time: '10:00', title: '营销启动会', desc: '内容规划' },
-    { time: '14:00', title: '营销启动会', desc: '方案提升' },
-    { time: '14:00', title: '包车合同签订', desc: '' },
-    { time: '09:30', title: '车队安全简报', desc: '' },
-    { time: '07:30', title: '车队安全简报', desc: '' },
-    { time: '16:00', title: '车队安全简报', desc: '' },
-    { time: '09:30', title: '绩效考核会议', desc: '' },
-];
-
-const ROUTE_COLORS = ['#3b82f6', '#8b5cf6', '#f59e0b', '#10b981', '#ef4444'];
-
-function hexToRgba(hex: string, alpha: number): string {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    return `rgba(${r},${g},${b},${alpha})`;
-}
-
-// ============================================================
 // 1. 顶部数据卡片 (4卡片布局)
 // ============================================================
 const HeaderCards = () => {
@@ -301,27 +177,13 @@ const HeaderCards = () => {
     const yesterdayStr = toDateStr(yesterday);
     const dayBeforeYesterdayStr = toDateStr(dayBeforeYesterday);
 
-    const [globalMetrics, setGlobalMetrics] = useState({
-        quarterlyTarget: 20000000,
-        todayRevenue: 0,
-        todayPassengers: 0,
-        boxOfficeRevenue: 0,
-        boxOfficePassengers: 0,
-        todayDispatch: 0
-    });
-
-    const [dayBeforeGlobal, setDayBeforeGlobal] = useState({
-        todayRevenue: 0,
-        todayPassengers: 0,
-        boxOfficeRevenue: 0,
-        boxOfficePassengers: 0,
-        todayDispatch: 0
-    });
+    const [storageVersion, setStorageVersion] = useState(0);
 
     const [activeModal, setActiveModal] = useState<'revenue' | 'passengers' | 'boxOfficeRevenue' | 'boxOfficePassengers' | 'dispatch' | null>(null);
 
     const fullMonthData = useMemo(() => {
         if (!activeModal) return null;
+        void storageVersion;
 
         const d = new Date();
         const year = d.getFullYear();
@@ -340,7 +202,11 @@ const HeaderCards = () => {
             const raw = localStorage.getItem(`daily_summary_${ds}`);
             let parsed = null;
             if (raw) {
-                try { parsed = JSON.parse(raw); } catch { }
+                try {
+                    parsed = JSON.parse(raw);
+                } catch (error) {
+                    console.error('Failed to parse daily summary:', error);
+                }
             }
 
             if (activeModal === 'revenue') {
@@ -359,7 +225,7 @@ const HeaderCards = () => {
         }
 
         return { dates, series1, series2 };
-    }, [activeModal]);
+    }, [activeModal, storageVersion]);
 
     const getModalChartOption = () => {
         if (!activeModal || !fullMonthData) return {};
@@ -377,7 +243,7 @@ const HeaderCards = () => {
         else if (activeModal === 'boxOfficeRevenue') { colorMain = '#fbbf24'; colorSub = '#a78bfa'; nameMain = '总营收'; nameSub = '票房营收'; type = 'line'; unit = '元'; }
         else if (activeModal === 'boxOfficePassengers') { colorMain = '#34d399'; colorSub = '#22d3ee'; nameMain = '总人数'; nameSub = '票房人数'; type = 'bar'; unit = '人'; }
 
-        const series: any[] = [];
+        const series: EChartsSeriesItem[] = [];
         const markLine = {
             data: [{ type: 'average', name: '平均值' }],
             lineStyle: { color: 'rgba(255,255,255,0.3)', type: 'dashed' },
@@ -446,11 +312,12 @@ const HeaderCards = () => {
                 borderColor: 'rgba(255,255,255,0.1)',
                 textStyle: { color: '#fff' },
                 axisPointer: { type: 'shadow' },
-                formatter: (params: any) => {
-                    if (!params || !params.length) return '';
-                    let result = `<div style="font-weight:bold;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:4px;">${params[0].name}</div>`;
-                    params.forEach((p: any) => {
-                        const color = p.color?.colorStops ? p.color.colorStops[0].color : p.color;
+                formatter: (params: EChartsTooltipParams) => {
+                    const paramArray = toTooltipArray(params);
+                    if (!paramArray.length) return '';
+                    let result = `<div style="font-weight:bold;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:4px;">${paramArray[0].name}</div>`;
+                    paramArray.forEach((p) => {
+                        const color = getTooltipColor(p);
                         const marker = `<span style="display:inline-block;margin-right:6px;border-radius:50%;width:8px;height:8px;background-color:${color};"></span>`;
                         result += `<div style="display:flex;justify-content:space-between;align-items:center;min-width:120px;margin-top:4px;">
                                       <span>${marker}${p.seriesName}</span>
@@ -481,83 +348,19 @@ const HeaderCards = () => {
         };
     };
 
-    const [ytdRevenue, setYtdRevenue] = useState(0);
-
-    const calcYtdRevenue = useCallback((dateStr: string) => {
-        try {
-            const currentYear = new Date(dateStr).getFullYear();
-            let total = 0;
-            for (let i = 0; i < localStorage.length; i++) {
-                const key = localStorage.key(i);
-                if (key && key.startsWith('daily_summary_')) {
-                    const ds = key.replace('daily_summary_', '');
-                    const dateYear = parseInt(ds.split('-')[0], 10);
-                    // 只要是同一年，且日期小于等于当前选定日期（昨天）
-                    if (dateYear === currentYear && ds <= dateStr) {
-                        const raw = localStorage.getItem(key);
-                        if (raw) {
-                            const parsed = JSON.parse(raw);
-                            total += Number(parsed.todayRevenue) || 0;
-                        }
-                    }
-                }
-            }
-            setYtdRevenue(total);
-        } catch (e) {
-            console.error("YTD Calc error", e);
-        }
-    }, []);
+    const globalMetrics = useMemo(() => readSummaryMetrics(yesterdayStr, storageVersion), [yesterdayStr, storageVersion]);
+    const dayBeforeGlobal = useMemo(() => readSummaryMetrics(dayBeforeYesterdayStr, storageVersion), [dayBeforeYesterdayStr, storageVersion]);
+    const ytdRevenue = useMemo(() => calculateYtdRevenue(yesterdayStr, storageVersion), [yesterdayStr, storageVersion]);
 
     useEffect(() => {
-        calcYtdRevenue(yesterdayStr);
-    }, [yesterdayStr, calcYtdRevenue]);
-
-    useEffect(() => {
-        const handleSync = () => calcYtdRevenue(yesterdayStr);
+        const handleSync = () => setStorageVersion((v) => v + 1);
         window.addEventListener('storage', handleSync);
         window.addEventListener('console-data-updated', handleSync);
         return () => {
             window.removeEventListener('storage', handleSync);
             window.removeEventListener('console-data-updated', handleSync);
         };
-    }, [yesterdayStr, calcYtdRevenue]);
-
-    useEffect(() => {
-        const storedYesterday = localStorage.getItem(`daily_summary_${yesterdayStr}`);
-        if (storedYesterday) {
-            try {
-                const parsed = JSON.parse(storedYesterday);
-                setGlobalMetrics({
-                    quarterlyTarget: Number(parsed.quarterlyTarget) || 20000000,
-                    todayRevenue: Number(parsed.todayRevenue) || 0,
-                    todayPassengers: Number(parsed.todayPassengers) || 0,
-                    boxOfficeRevenue: Number(parsed.boxOfficeRevenue) || 0,
-                    boxOfficePassengers: Number(parsed.boxOfficePassengers) || 0,
-                    todayDispatch: Number(parsed.todayDispatch) || 0
-                });
-            } catch (e) { }
-        } else {
-            // Reset if missing
-            setGlobalMetrics({ quarterlyTarget: 20000000, todayRevenue: 0, todayPassengers: 0, boxOfficeRevenue: 0, boxOfficePassengers: 0, todayDispatch: 0 });
-        }
-
-        const storedDayBefore = localStorage.getItem(`daily_summary_${dayBeforeYesterdayStr}`);
-        if (storedDayBefore) {
-            try {
-                const parsed = JSON.parse(storedDayBefore);
-                setDayBeforeGlobal({
-                    todayRevenue: Number(parsed.todayRevenue) || 0,
-                    todayPassengers: Number(parsed.todayPassengers) || 0,
-                    boxOfficeRevenue: Number(parsed.boxOfficeRevenue) || 0,
-                    boxOfficePassengers: Number(parsed.boxOfficePassengers) || 0,
-                    todayDispatch: Number(parsed.todayDispatch) || 0
-                });
-            } catch (e) { }
-        } else {
-            // Reset if missing
-            setDayBeforeGlobal({ todayRevenue: 0, todayPassengers: 0, boxOfficeRevenue: 0, boxOfficePassengers: 0, todayDispatch: 0 });
-        }
-    }, [yesterdayStr, dayBeforeYesterdayStr]);
+    }, []);
 
     const revenueDiff = calculateDiff(globalMetrics.todayRevenue, dayBeforeGlobal.todayRevenue);
     const boxOfficeDiff = calculateDiff(globalMetrics.boxOfficeRevenue, dayBeforeGlobal.boxOfficeRevenue);
@@ -604,7 +407,8 @@ const HeaderCards = () => {
                     boRev.push(Number(p.boxOfficeRevenue) || 0);
                     boPax.push(Number(p.boxOfficePassengers) || 0);
                     dispatch.push(Number(p.todayDispatch) || 0);
-                } catch {
+                } catch (error) {
+                    console.error('Failed to parse daily summary:', error);
                     rev.push(0); pax.push(0); boRev.push(0); boPax.push(0); dispatch.push(0);
                 }
             } else {
@@ -626,7 +430,7 @@ const HeaderCards = () => {
             borderWidth: 0,
             textStyle: { color: '#fff', fontSize: 10 },
             padding: [4, 8],
-            formatter: (params: any) => {
+            formatter: (params: EChartsCallbackParam[]) => {
                 if (!params.length) return '';
                 const p = params[0];
                 return `${p.name}<br/>
@@ -664,7 +468,7 @@ const HeaderCards = () => {
             borderWidth: 0,
             textStyle: { color: '#fff', fontSize: 10 },
             padding: [4, 8],
-            formatter: (params: any) => {
+            formatter: (params: EChartsCallbackParam[]) => {
                 if (!params.length) return '';
                 const p = params[0];
                 return `${p.name}<br/>
@@ -931,12 +735,13 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
         const weekData: number[] = [];
         try {
             const raw = localStorage.getItem('operation_console_records');
-            const all: any[] = raw ? JSON.parse(raw) : [];
+            const all: ConsoleRecord[] = raw ? JSON.parse(raw) : [];
             for (const ds of dates) {
-                const rec = all.find((r: any) => r.routeKey === route.id && r.date === ds);
+                const rec = all.find((r: ConsoleRecord) => r.routeKey === route.id && r.date === ds);
                 weekData.push(rec ? rec.revenue : 0);
             }
-        } catch {
+        } catch (error) {
+            console.error('Failed to load console records:', error);
             for (let i = 0; i < 7; i++) weekData.push(0);
         }
 
@@ -947,9 +752,10 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
                 backgroundColor: 'rgba(0,0,0,0.75)',
                 borderColor: 'rgba(255,255,255,0.1)',
                 textStyle: { color: '#fff', fontSize: 11 },
-                formatter: (params: any) => {
-                    const p = params[0];
-                    return `<span style="color:${p.color}">●</span> ${p.name}：<b>¥${p.value.toLocaleString()}</b>`;
+                formatter: (params: EChartsTooltipParams) => {
+                    const p = toTooltipArray(params)[0];
+                    if (!p) return '';
+                    return `<span style="color:${getTooltipColor(p)}">●</span> ${p.name}：<b>¥${p.value.toLocaleString()}</b>`;
                 }
             },
             animation: true, animationDuration: 1200, animationEasing: 'cubicOut',
@@ -983,7 +789,7 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
                 emphasis: { itemStyle: { shadowBlur: 10, shadowColor: 'rgba(59,130,246,0.5)' } },
             }],
         };
-    }, [route.id, route.hasSubmitted]);
+    }, [route.id]);
 
     return (
         <div className={`backdrop-blur-xl border rounded-xl p-3 flex flex-col transition-all duration-300 relative h-full min-h-[280px] hover:scale-[1.01] cursor-pointer group ${borderGlow}`}>
@@ -1082,8 +888,6 @@ const RouteCard = ({ route, isAdminMode, onNameChange }: { route: RouteData; isA
 // ============================================================
 // 3. 「变形金刚」大图表弹出层
 // ============================================================
-type ChartTab = 'revenue' | 'loadRate' | 'cost';
-
 const ExpandedChart = ({ days, onClose }: { days: number; onClose: () => void }) => {
     const [activeTab, setActiveTab] = useState<ChartTab>('revenue');
 
@@ -1107,10 +911,12 @@ const ExpandedChart = ({ days, onClose }: { days: number; onClose: () => void })
                     trigger: 'axis',
                     backgroundColor: 'rgba(6,13,26,0.95)', borderColor: '#1e3a5f',
                     textStyle: { color: '#e2e8f0', fontSize: 12 },
-                    formatter: (params: any) => {
-                        let html = `<div style="font-weight:600;margin-bottom:4px">${params[0].axisValue}</div>`;
-                        params.forEach((p: any) => {
-                            html += `<div><span style="color:${p.color}">●</span> ${p.seriesName}：<b>¥${p.value.toLocaleString()}</b></div>`;
+                    formatter: (params: EChartsTooltipParams) => {
+                        const paramArray = toTooltipArray(params);
+                        if (!paramArray.length) return '';
+                        let html = `<div style="font-weight:600;margin-bottom:4px">${paramArray[0].axisValue ?? paramArray[0].name}</div>`;
+                        paramArray.forEach((p) => {
+                            html += `<div><span style="color:${getTooltipColor(p)}">●</span> ${p.seriesName}：<b>¥${p.value.toLocaleString()}</b></div>`;
                         });
                         return html;
                     }
@@ -1137,10 +943,12 @@ const ExpandedChart = ({ days, onClose }: { days: number; onClose: () => void })
                     trigger: 'axis',
                     backgroundColor: 'rgba(6,13,26,0.95)', borderColor: '#1e3a5f',
                     textStyle: { color: '#e2e8f0', fontSize: 12 },
-                    formatter: (params: any) => {
-                        let html = `<div style="font-weight:600;margin-bottom:4px">${params[0].axisValue}</div>`;
-                        params.forEach((p: any) => {
-                            html += `<div><span style="color:${p.color}">●</span> ${p.seriesName}：<b>${p.value}%</b></div>`;
+                    formatter: (params: EChartsTooltipParams) => {
+                        const paramArray = toTooltipArray(params);
+                        if (!paramArray.length) return '';
+                        let html = `<div style="font-weight:600;margin-bottom:4px">${paramArray[0].axisValue ?? paramArray[0].name}</div>`;
+                        paramArray.forEach((p) => {
+                            html += `<div><span style="color:${getTooltipColor(p)}">●</span> ${p.seriesName}：<b>${p.value}%</b></div>`;
                         });
                         return html;
                     }
@@ -1175,7 +983,7 @@ const ExpandedChart = ({ days, onClose }: { days: number; onClose: () => void })
         }
 
         // cost
-        const series: any[] = [];
+        const series: EChartsSeriesItem[] = [];
         routeNames.forEach((name, i) => {
             series.push({
                 name: `${name} (当前)`, type: 'bar',
@@ -1197,10 +1005,12 @@ const ExpandedChart = ({ days, onClose }: { days: number; onClose: () => void })
                 trigger: 'axis',
                 backgroundColor: 'rgba(6,13,26,0.95)', borderColor: '#1e3a5f',
                 textStyle: { color: '#e2e8f0', fontSize: 12 },
-                formatter: (params: any) => {
-                    let html = `<div style="font-weight:600;margin-bottom:4px">${params[0].axisValue}</div>`;
-                    params.forEach((p: any) => {
-                        html += `<div><span style="color:${p.color};opacity:${p.seriesName.includes('去年') ? '0.4' : '1'}">●</span> ${p.seriesName}：<b>¥${p.value}</b></div>`;
+                formatter: (params: EChartsTooltipParams) => {
+                    const paramArray = toTooltipArray(params);
+                    if (!paramArray.length) return '';
+                    let html = `<div style="font-weight:600;margin-bottom:4px">${paramArray[0].axisValue ?? paramArray[0].name}</div>`;
+                    paramArray.forEach((p) => {
+                        html += `<div><span style="color:${getTooltipColor(p)};opacity:${p.seriesName.includes('去年') ? '0.4' : '1'}">●</span> ${p.seriesName}：<b>¥${p.value}</b></div>`;
                     });
                     return html;
                 }
@@ -1303,14 +1113,14 @@ const Timeline = () => {
             <h2 className="text-gray-200 text-sm font-semibold mb-3">营销业绩大事记</h2>
             <div className="relative flex-1 overflow-y-auto no-scrollbar">
                 <div className="flex flex-col relative z-10 w-full">
-                    {timelineData.map((item, i) => (
+                    {TIMELINE_DATA.map((item, i) => (
                         <div key={i} className="flex gap-2 relative min-h-[36px]">
                             <div className="w-[35px] text-gray-500 text-[9px] text-right shrink-0 font-mono">
                                 {item.time}
                             </div>
                             <div className="relative flex flex-col items-center shrink-0 w-3">
                                 <div className="w-1.5 h-1.5 rounded-full bg-blue-400 shadow-[0_0_6px_rgba(96,165,250,1)] mt-0.5 z-10 relative"></div>
-                                {i !== timelineData.length - 1 && (
+                                {i !== TIMELINE_DATA.length - 1 && (
                                     <div className="w-px h-full bg-blue-500/20 absolute top-2"></div>
                                 )}
                             </div>
@@ -1377,7 +1187,7 @@ export default function Dashboard() {
     const [isAdminMode, setIsAdminMode] = useState(false);
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [matrixTitle, setMatrixTitle] = useState("自营干线营收矩阵");
-    const [routesData, setRoutesData] = useState<RouteData[]>(initialRoutesData);
+    const [routesData, setRoutesData] = useState<RouteData[]>(() => buildRoutesFromConfig(getYesterdayStr()));
     const [expandedDays, setExpandedDays] = useState<number | null>(null);
 
     // 监听 localStorage 变更，自动重建 routesData (基于昨天)
@@ -1503,3 +1313,6 @@ export default function Dashboard() {
         </div>
     );
 }
+
+
+

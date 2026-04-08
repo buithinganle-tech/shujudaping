@@ -1,13 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import { X, PlusCircle, LayoutTemplate, Database as DbIcon, Type, Route, Calendar, BarChart3, LineChart, PieChart, Activity, Gauge, Plus } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import type { WidgetConfig, MetricConfig } from '../types/supabase';
+import type { WidgetConfig, MetricConfig, Database, JsonObject, WidgetDateRangeType } from '../types/supabase';
 
 interface Props {
     isOpen: boolean;
     onClose: () => void;
     nextOrder: number;
 }
+
+type RouteMetricPreviewRow = Pick<
+    Database['public']['Tables']['route_daily_metrics']['Row'],
+    'route_name' | 'custom_metrics'
+>;
+
+const isJsonObject = (value: unknown): value is JsonObject => (
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+);
 
 const AVAILABLE_METRICS: { key: string; defaultLabel: string }[] = [
     { key: 'revenue', defaultLabel: '营收(元)' },
@@ -38,7 +47,7 @@ export default function AddWidgetModal({ isOpen, onClose, nextOrder }: Props) {
     const [compareRoutes, setCompareRoutes] = useState<string[]>([]);
 
     // 时间维度
-    const [dateRangeType, setDateRangeType] = useState('last_7_days');
+    const [dateRangeType, setDateRangeType] = useState<WidgetDateRangeType>('last_7_days');
 
     // 指标选择
     const [selectedMetrics, setSelectedMetrics] = useState<MetricConfig[]>([
@@ -60,14 +69,15 @@ export default function AddWidgetModal({ isOpen, onClose, nextOrder }: Props) {
                 .from('route_daily_metrics')
                 .select('route_name, custom_metrics')
             if (data) {
-                const uniqueRoutes = [...new Set(data.map((r: any) => r.route_name))];
+                const rows = data as RouteMetricPreviewRow[];
+                const uniqueRoutes = [...new Set(rows.map(r => r.route_name))];
                 setAvailableRoutes(uniqueRoutes);
 
                 // 从数据中发现所有自定义指标 key
                 const customKeys = new Set<string>();
-                for (const row of data) {
-                    const cm = (row as any).custom_metrics;
-                    if (cm && typeof cm === 'object') {
+                for (const row of rows) {
+                    const cm = row.custom_metrics;
+                    if (isJsonObject(cm)) {
                         Object.keys(cm).forEach(k => customKeys.add(k));
                     }
                 }
@@ -108,7 +118,7 @@ export default function AddWidgetModal({ isOpen, onClose, nextOrder }: Props) {
         const config: WidgetConfig = isAdvancedType ? {
             routes: selectedRoutes,
             compare_routes: compareRoutes.length > 0 ? compareRoutes : undefined,
-            date_range: { type: dateRangeType as any },
+            date_range: { type: dateRangeType },
             metrics: selectedMetrics,
             view_mode: 'daily',
         } : {};
@@ -120,7 +130,7 @@ export default function AddWidgetModal({ isOpen, onClose, nextOrder }: Props) {
                 chart_type: chartType,
                 data_source: isAdvancedType ? 'route_daily_metrics' : dataSource,
                 order: nextOrder,
-                config: config as any,
+                config,
             });
 
         setIsSubmitting(false);
@@ -245,7 +255,7 @@ export default function AddWidgetModal({ isOpen, onClose, nextOrder }: Props) {
                             <div className="space-y-1.5">
                                 <label className={labelCls}><Calendar className="w-3.5 h-3.5 text-slate-400" /> 时间范围</label>
                                 <div className="relative">
-                                    <select value={dateRangeType} onChange={e => setDateRangeType(e.target.value)} className={selectCls}>
+                                    <select value={dateRangeType} onChange={e => setDateRangeType(e.target.value as WidgetDateRangeType)} className={selectCls}>
                                         <option value="last_7_days">最近 7 天</option>
                                         <option value="last_30_days">最近 30 天</option>
                                         <option value="this_month">本月至今</option>

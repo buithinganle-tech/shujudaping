@@ -23,7 +23,10 @@ export default function MetricCardGroup({ data, compareData, metrics }: Props) {
 
     // 按指标聚合：取所有行该字段的合计
     const sum = (rows: RouteMetricRow[], key: string) =>
-        rows.reduce((s, r) => s + Number((r as any)[key] || 0), 0)
+        rows.reduce((s, row) => {
+            const value = row[key]
+            return s + (typeof value === 'number' ? value : Number(value || 0))
+        }, 0)
 
     return (
         <div className="grid grid-cols-2 gap-3 h-full content-start">

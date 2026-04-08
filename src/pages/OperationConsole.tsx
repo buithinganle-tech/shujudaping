@@ -1,46 +1,36 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Zap, Fuel, Users, Send, CheckCircle, AlertTriangle, Truck, Plus, Trash2, CalendarDays, Upload, FileSpreadsheet, X, Save } from 'lucide-react';
-import { BUS_LINE_CONFIG, type RouteKey, toDateStr } from './Dashboard';
+import { BUS_LINE_CONFIG } from '../config/dashboard';
+import { toDateStr } from '../utils/date';
 import { motion, AnimatePresence } from 'framer-motion';
 import * as XLSX from 'xlsx';
+import type {
+    RouteKey,
+    SubmittedRecord,
+    RouteFormData as FormData,
+    OvertimeEntryForm,
+    ParsedRouteData,
+    ParsedRow,
+    ImportHistoryItem,
+} from '../types/domain';
+
+type ParsedImportRow = Omit<ParsedRow, 'date'> & {
+    date: string;
+    dateStr: string;
+};
+
+type MetricsFieldValues = {
+    quarterlyTarget: string;
+    boxOfficeRevenue: string;
+    boxOfficePassengers: string;
+    todayDispatch: string;
+};
 
 // ============================================================
-// 类型
+// 类型定义（导入自 src/types/domain.ts）
 // ============================================================
-interface OvertimeEntry {
-    seats: string;
-    trips: string;
-}
-
-interface FormData {
-    routeKey: RouteKey | '';
-    date: string;
-    passengerCount: string;
-    vehicleCount: string;
-    seats: string;
-    revenue: string;
-    energyCost: string;
-    notes: string;
-    overtimeList: OvertimeEntry[];
-}
-
-interface SubmittedRecord {
-    routeKey: RouteKey;
-    routeName: string;
-    date: string;
-    passengerCount: number;
-    vehicleCount: number;
-    seats: number;
-    trips: number;
-    totalCapacity: number;
-    revenue: number;
-    energyCost: number;
-    loadRate: number;
-    overtimeList: { seats: number; trips: number }[];
-    notes: string;
-    timestamp: string;
-}
+// FormData, SubmittedRecord, OvertimeEntry, ParsedRouteData, ParsedRow, ImportHistoryItem 已统一定义在 domain.ts
 
 const STORAGE_KEY = 'operation_console_records';
 
@@ -48,7 +38,10 @@ function loadRecords(): SubmittedRecord[] {
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
         return raw ? JSON.parse(raw) : [];
-    } catch { return []; }
+    } catch (error) {
+        console.error('Failed to load console records:', error);
+        return [];
+    }
 }
 
 // 同日同线路覆盖（upsert）
@@ -97,23 +90,9 @@ const COL_MAP: { routeKey: RouteKey; paxCol: number; revCol: number }[] = [
 
 const HEADER_SKIP = 3; // 跳过前3行（标题行 + 线路名行 + 人数/营收子表头行）
 
-interface ParsedRouteData {
-    routeKey: RouteKey;
-    label: string;
-    passengers: number;
-    revenue: number;
-    hasAnomaly: boolean;
-}
+// ParsedRouteData, ParsedRow 已统一定义在 domain.ts
 
-interface ParsedRow {
-    dateStr: string;
-    dateLabel: string;
-    routes: ParsedRouteData[];
-    totalRevenue: number;
-    totalPassengers: number;
-}
-
-function parseExcelDate(raw: any): string | null {
+function parseExcelDate(raw: unknown): string | null {
     // Case 1: Excel serial number (e.g. 46023 = 2026-01-01)
     if (typeof raw === 'number' && raw > 40000 && raw < 60000) {
         // 使用用户指定的公式：(serial - 25569) * 86400 * 1000
@@ -145,7 +124,7 @@ function parseExcelDate(raw: any): string | null {
     return null;
 }
 
-function safeNum(v: any): { value: number; anomaly: boolean } {
+function safeNum(v: unknown): { value: number; anomaly: boolean } {
     if (v === null || v === undefined || v === '') return { value: 0, anomaly: false };
     const n = Number(v);
     if (isNaN(n)) return { value: 0, anomaly: true };
@@ -154,7 +133,7 @@ function safeNum(v: any): { value: number; anomaly: boolean } {
 
 
 
-function parseExcelFile(file: File): Promise<ParsedRow[]> {
+function parseExcelFile(file: File): Promise<ParsedImportRow[]> {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = (evt) => {
@@ -162,7 +141,7 @@ function parseExcelFile(file: File): Promise<ParsedRow[]> {
                 const data = new Uint8Array(evt.target!.result as ArrayBuffer);
                 const wb = XLSX.read(data, { type: 'array' }); // 移除 cellDates: true, 确保获取原始 serial num
                 const ws = wb.Sheets[wb.SheetNames[0]];
-                const raw: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+                const raw: unknown[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
 
                 console.log(`[Excel解析] 总行数: ${raw.length}, 跳过前 ${HEADER_SKIP} 行。`);
 
@@ -175,7 +154,7 @@ function parseExcelFile(file: File): Promise<ParsedRow[]> {
                     console.log(`[Excel解析验证] 行号 ${k + 1} | 原始日期单元格内容: ${r[0]} | 转换后的日期: ${dateStr} | 该行营收总额: ¥${revSum}`);
                 }
 
-                const results: ParsedRow[] = [];
+                const results: ParsedImportRow[] = [];
                 const errors: string[] = [];
 
                 for (let i = HEADER_SKIP; i < raw.length; i++) {
@@ -213,7 +192,7 @@ function parseExcelFile(file: File): Promise<ParsedRow[]> {
                     const totalPassengers = routeData.reduce((s, r) => s + r.passengers, 0);
                     // 跳过全0行（未来空白日期）
                     if (totalRevenue === 0 && totalPassengers === 0) continue;
-                    results.push({ dateStr, dateLabel, routes: routeData, totalRevenue, totalPassengers });
+                    results.push({ date: dateStr, dateStr, dateLabel, routes: routeData, totalRevenue, totalPassengers });
                 }
 
                 if (errors.length > 0) {
@@ -268,8 +247,14 @@ function downloadTemplate() {
 function writeDailySummary(dateStr: string, totalRev: number, totalPax: number) {
     const key = `daily_summary_${dateStr}`;
     const existing = localStorage.getItem(key);
-    let obj: any = {};
-    if (existing) { try { obj = JSON.parse(existing); } catch { } }
+    let obj: Record<string, number> = {};
+    if (existing) {
+        try {
+            obj = JSON.parse(existing);
+        } catch (error) {
+            console.error('Failed to parse daily summary:', error);
+        }
+    }
     obj.todayRevenue = totalRev;
     obj.todayPassengers = totalPax;
     if (!obj.quarterlyTarget) obj.quarterlyTarget = 20000000;
@@ -294,17 +279,48 @@ function purgeDate(dateStr: string) {
 
 // 导入历史追踪键
 const IMPORT_HISTORY_KEY = 'excel_import_history';
-interface ImportHistoryItem { dateStr: string; totalRevenue: number; totalPassengers: number; importedAt: string; }
+// ImportHistoryItem 已统一定义在 domain.ts
 function loadImportHistory(): ImportHistoryItem[] {
-    try { const r = localStorage.getItem(IMPORT_HISTORY_KEY); return r ? JSON.parse(r) : []; } catch { return []; }
+    try {
+        const r = localStorage.getItem(IMPORT_HISTORY_KEY);
+        return r ? JSON.parse(r) : [];
+    } catch (error) {
+        console.error('Failed to load import history:', error);
+        return [];
+    }
 }
 function saveImportHistory(items: ImportHistoryItem[]) {
     localStorage.setItem(IMPORT_HISTORY_KEY, JSON.stringify(items.slice(0, 500)));
 }
 
+function loadMetricsFields(storageKey: string): MetricsFieldValues {
+    const defaults: MetricsFieldValues = {
+        quarterlyTarget: '400',
+        boxOfficeRevenue: '',
+        boxOfficePassengers: '',
+        todayDispatch: '',
+    };
+
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return defaults;
+
+    try {
+        const obj = JSON.parse(raw);
+        return {
+            quarterlyTarget: obj.quarterlyTarget ? String(Math.round(Number(obj.quarterlyTarget) / 10000)) : '400',
+            boxOfficeRevenue: obj.boxOfficeRevenue ? String(obj.boxOfficeRevenue) : '',
+            boxOfficePassengers: obj.boxOfficePassengers ? String(obj.boxOfficePassengers) : '',
+            todayDispatch: obj.todayDispatch ? String(obj.todayDispatch) : '',
+        };
+    } catch (error) {
+        console.error('Failed to parse daily summary:', error);
+        return defaults;
+    }
+}
+
 function ExcelImporter({ onImportDone }: { onImportDone: () => void }) {
     const [isDragging, setIsDragging] = useState(false);
-    const [parsed, setParsed] = useState<ParsedRow[] | null>(null);
+    const [parsed, setParsed] = useState<ParsedImportRow[] | null>(null);
     const [fileName, setFileName] = useState('');
     const [importing, setImporting] = useState(false);
     const [importResult, setImportResult] = useState<string | null>(null);
@@ -334,7 +350,8 @@ function ExcelImporter({ onImportDone }: { onImportDone: () => void }) {
         try {
             const data = await parseExcelFile(file);
             setParsed(data);
-        } catch {
+        } catch (error) {
+            console.error('Failed to parse uploaded Excel file:', error);
             setParsed(null);
             setImportResult('⚠️ 文件解析失败，请检查文件格式');
         }
@@ -375,7 +392,7 @@ function ExcelImporter({ onImportDone }: { onImportDone: () => void }) {
                 const record: SubmittedRecord = {
                     routeKey: rd.routeKey,
                     routeName: cfg.name,
-                    date: row.dateStr,
+                    date: row.date,
                     passengerCount: pax,
                     vehicleCount: vCount,
                     seats: cfg.defaultSeats,
@@ -673,23 +690,12 @@ function GlobalMetricsPanel() {
     });
     const [saveState, setSaveState] = useState<'idle' | 'saved'>('idle');
 
+    /* eslint-disable react-hooks/set-state-in-effect */
     useEffect(() => {
-        const raw = localStorage.getItem(storageKey);
-        if (raw) {
-            try {
-                const obj = JSON.parse(raw);
-                setFields({
-                    quarterlyTarget: obj.quarterlyTarget ? String(Math.round(Number(obj.quarterlyTarget) / 10000)) : '400',
-                    boxOfficeRevenue: obj.boxOfficeRevenue ? String(obj.boxOfficeRevenue) : '',
-                    boxOfficePassengers: obj.boxOfficePassengers ? String(obj.boxOfficePassengers) : '',
-                    todayDispatch: obj.todayDispatch ? String(obj.todayDispatch) : '',
-                });
-            } catch { setFields({ quarterlyTarget: '400', boxOfficeRevenue: '', boxOfficePassengers: '', todayDispatch: '' }); }
-        } else {
-            setFields({ quarterlyTarget: '400', boxOfficeRevenue: '', boxOfficePassengers: '', todayDispatch: '' });
-        }
+        setFields(loadMetricsFields(storageKey));
         setSaveState('idle');
     }, [storageKey]);
+    /* eslint-enable react-hooks/set-state-in-effect */
 
     const handleChange = (key: keyof typeof fields) => (e: React.ChangeEvent<HTMLInputElement>) => {
         setFields(prev => ({ ...prev, [key]: e.target.value }));
@@ -697,9 +703,15 @@ function GlobalMetricsPanel() {
     };
 
     const handleSave = () => {
-        let existing: any = {};
+        let existing: Record<string, number> = {};
         const raw = localStorage.getItem(storageKey);
-        if (raw) { try { existing = JSON.parse(raw); } catch { } }
+        if (raw) {
+            try {
+                existing = JSON.parse(raw);
+            } catch (error) {
+                console.error('Failed to parse daily summary:', error);
+            }
+        }
 
         existing.quarterlyTarget = (parseFloat(fields.quarterlyTarget) || 400) * 10000;
         existing.boxOfficeRevenue = parseFloat(fields.boxOfficeRevenue) || 0;
@@ -846,7 +858,7 @@ const RouteThumb = ({ routeKey, isActive, onClick }: {
 // ============================================================
 const LivePanel = ({ routeKey, passengerCount, vehicleCount, seats, overtimeList }: {
     routeKey: RouteKey | ''; passengerCount: string; vehicleCount: string; seats: string;
-    overtimeList: OvertimeEntry[];
+    overtimeList: OvertimeEntryForm[];
 }) => {
     if (!routeKey) {
         return (
@@ -950,6 +962,7 @@ export default function OperationConsole() {
         passengerCount: '',
         vehicleCount: '',
         seats: '',
+        trips: '',
         revenue: '',
         energyCost: '',
         notes: '',
@@ -972,6 +985,7 @@ export default function OperationConsole() {
             ...prev,
             routeKey: key,
             seats: String(cfg.defaultSeats),
+            trips: '',
             overtimeList: [],
         }));
         if (submitState === 'success') setSubmitState('idle');
@@ -981,7 +995,7 @@ export default function OperationConsole() {
     const addOvertime = () => {
         setForm(prev => ({
             ...prev,
-            overtimeList: [...prev.overtimeList, { seats: selectedCfg ? String(selectedCfg.defaultSeats) : '', trips: '1' }],
+            overtimeList: [...prev.overtimeList, { seats: selectedCfg ? String(selectedCfg.defaultSeats) : '', trips: '1' } as OvertimeEntryForm],
         }));
     };
     const removeOvertime = (idx: number) => {
@@ -990,17 +1004,14 @@ export default function OperationConsole() {
             overtimeList: prev.overtimeList.filter((_, i) => i !== idx),
         }));
     };
-    const updateOvertime = (idx: number, field: keyof OvertimeEntry, value: string) => {
+    const updateOvertime = (idx: number, field: keyof OvertimeEntryForm, value: string) => {
         setForm(prev => ({
             ...prev,
             overtimeList: prev.overtimeList.map((e, i) => i === idx ? { ...e, [field]: value } : e),
         }));
     };
 
-    const selectedCfg = useMemo(() => {
-        if (!form.routeKey) return null;
-        return BUS_LINE_CONFIG[form.routeKey];
-    }, [form.routeKey]);
+    const selectedCfg = form.routeKey ? BUS_LINE_CONFIG[form.routeKey] : null;
 
     const currentSeats = parseInt(form.seats) || (selectedCfg?.defaultSeats ?? 0);
     const vehicles = parseInt(form.vehicleCount) || 0;
@@ -1058,6 +1069,7 @@ export default function OperationConsole() {
                 ...prev,
                 routeKey: '',
                 passengerCount: '', vehicleCount: '', seats: '',
+                trips: '',
                 revenue: '', energyCost: '', notes: '',
                 overtimeList: [],
             }));

@@ -4,6 +4,14 @@ import type { CompanyMetric } from '../App';
 
 interface Props { data: CompanyMetric[] }
 
+type RevenueTooltipParam = {
+    name: string;
+    value: number;
+    seriesName: string;
+    color: string;
+    marker: string;
+}
+
 export default function RevenueChart({ data }: Props) {
     const sorted = [...data].sort((a, b) => b.daily_revenue - a.daily_revenue);
     const names = sorted.map(d => d.branch_name);
@@ -19,7 +27,7 @@ export default function RevenueChart({ data }: Props) {
             backgroundColor: 'rgba(6, 13, 26, 0.95)',
             borderColor: '#1e3a5f',
             textStyle: { color: '#e2e8f0', fontSize: 12 },
-            formatter: (params: any[]) => {
+            formatter: (params: RevenueTooltipParam[]) => {
                 const name = params[0].name;
                 let str = `<div style="font-weight:bold;margin-bottom:6px;color:#38bdf8">${name}</div>`;
                 params.forEach(p => {

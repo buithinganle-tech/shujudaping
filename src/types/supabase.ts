@@ -6,26 +6,36 @@ export type Json =
     | { [key: string]: Json | undefined }
     | Json[]
 
+export type JsonObject = { [key: string]: Json | undefined }
+
+export type WidgetDateRangeType =
+    | 'last_7_days'
+    | 'last_30_days'
+    | 'this_month'
+    | 'last_month'
+    | 'custom'
+
+export type CompareDateRangeType = 'last_month_same_period' | 'custom'
+
+export interface WidgetDateRange<TType extends string = WidgetDateRangeType> {
+    type: TType
+    start?: string
+    end?: string
+}
+
 export interface MetricConfig {
-    key: string       // 数据库字段名，如 'revenue', 'passenger_count'
-    label: string     // 自定义显示标题，如 '花石线日入'
+    key: string
+    label: string
 }
 
 export interface WidgetConfig {
-    routes?: string[]              // 主选线路，如 ['湘潭-花石']
-    compare_routes?: string[]      // 对比线路，如 ['湘潭-湘乡']
-    date_range?: {
-        type: 'last_7_days' | 'last_30_days' | 'this_month' | 'last_month' | 'custom'
-        start?: string             // 自定义开始日期
-        end?: string               // 自定义结束日期
-    }
-    compare_date_range?: {
-        type: 'last_month_same_period' | 'custom'
-        start?: string
-        end?: string
-    }
-    metrics?: MetricConfig[]       // 要展示的指标及其自定义标题
+    routes?: string[]
+    compare_routes?: string[]
+    date_range?: WidgetDateRange
+    compare_date_range?: WidgetDateRange<CompareDateRangeType>
+    metrics?: MetricConfig[]
     view_mode?: 'daily' | 'monthly'
+    isHidden?: boolean
 }
 
 export interface Database {
@@ -70,6 +80,7 @@ export interface Database {
                     passenger_count: number
                     energy_cost: number
                     mileage: number
+                    custom_metrics: JsonObject | null
                     created_at: string | null
                 }
                 Insert: {
@@ -80,6 +91,7 @@ export interface Database {
                     passenger_count?: number
                     energy_cost?: number
                     mileage?: number
+                    custom_metrics?: JsonObject | null
                     created_at?: string | null
                 }
                 Update: {
@@ -90,6 +102,7 @@ export interface Database {
                     passenger_count?: number
                     energy_cost?: number
                     mileage?: number
+                    custom_metrics?: JsonObject | null
                     created_at?: string | null
                 }
                 Relationships: []

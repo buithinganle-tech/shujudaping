@@ -2,6 +2,28 @@ import ReactECharts from 'echarts-for-react'
 import type { RouteMetricRow } from '../hooks/useWidgetData'
 import type { MetricConfig } from '../types/supabase'
 
+// ECharts Series 类型（简化）
+type LinearGradientColor = {
+    type: 'linear';
+    x: number;
+    y: number;
+    x2: number;
+    y2: number;
+    colorStops: Array<{ offset: number; color: string }>;
+};
+
+type EChartsSeriesItem = {
+    name: string;
+    type: 'line';
+    smooth?: boolean;
+    symbol?: string;
+    symbolSize?: number;
+    lineStyle?: { width?: number; color?: string; type?: string };
+    itemStyle?: { color?: string; borderColor?: string; borderWidth?: number };
+    areaStyle?: { color?: string | LinearGradientColor };
+    data: (number | null)[];
+};
+
 interface Props {
     primary: RouteMetricRow[]
     compare: RouteMetricRow[]
@@ -39,7 +61,7 @@ export default function ComparisonChart({ primary, compare, metrics, title }: Pr
     const compareRoutes = [...new Set(compare.map(r => r.route_name))]
 
     // 为每个指标 × 每条线路生成一条 Series
-    const series: any[] = []
+    const series: EChartsSeriesItem[] = []
 
     metrics.forEach((metric, mi) => {
         const metricKey = metric.key as keyof RouteMetricRow

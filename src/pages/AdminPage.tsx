@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { Link } from 'react-router-dom'
 import { Send, CheckCircle, AlertCircle, ArrowLeft, BarChart2, Loader2, Route, Building2, PlusCircle, Trash2 } from 'lucide-react'
+import type { Database, JsonObject } from '../types/supabase'
 
 // ── 分公司数据录入（原有功能） ─────────────────────────
 const BRANCHES = ['湘潭客运分公司', '易俗河汽车站', '湘乡汽车站', '韶山汽车站', '公交集团']
@@ -34,11 +35,58 @@ interface RouteFormData {
     mileage: string
 }
 
+interface GlobalMetricsFormData {
+    quarterlyTarget: string
+    todayRevenue: string
+    todayPassengers: string
+    boxOfficeRevenue: string
+    boxOfficePassengers: string
+    todayDispatch: string
+}
+
+type RouteDailyMetricRow = Database['public']['Tables']['route_daily_metrics']['Row']
+
 const today = new Date().toISOString().split('T')[0]
 
 const DEFAULT_ROUTE_FORM: RouteFormData = {
     route_name: '', record_date: today,
     revenue: '', passenger_count: '', energy_cost: '', mileage: '',
+}
+
+const DEFAULT_GLOBAL_METRICS: GlobalMetricsFormData = {
+    quarterlyTarget: '20000000',
+    todayRevenue: '',
+    todayPassengers: '',
+    boxOfficeRevenue: '',
+    boxOfficePassengers: '',
+    todayDispatch: '',
+}
+
+const isJsonObject = (value: unknown): value is JsonObject => (
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+)
+
+function loadGlobalMetrics(dateKey: string): GlobalMetricsFormData {
+    const stored = localStorage.getItem(`daily_summary_${dateKey}`)
+    if (!stored) return DEFAULT_GLOBAL_METRICS
+
+    try {
+        const parsed: unknown = JSON.parse(stored)
+        if (isJsonObject(parsed)) {
+            return {
+                quarterlyTarget: String(parsed.quarterlyTarget ?? DEFAULT_GLOBAL_METRICS.quarterlyTarget),
+                todayRevenue: String(parsed.todayRevenue ?? DEFAULT_GLOBAL_METRICS.todayRevenue),
+                todayPassengers: String(parsed.todayPassengers ?? DEFAULT_GLOBAL_METRICS.todayPassengers),
+                boxOfficeRevenue: String(parsed.boxOfficeRevenue ?? DEFAULT_GLOBAL_METRICS.boxOfficeRevenue),
+                boxOfficePassengers: String(parsed.boxOfficePassengers ?? DEFAULT_GLOBAL_METRICS.boxOfficePassengers),
+                todayDispatch: String(parsed.todayDispatch ?? DEFAULT_GLOBAL_METRICS.todayDispatch),
+            }
+        }
+    } catch (error) {
+        console.error('Failed to parse daily summary', error)
+    }
+
+    return DEFAULT_GLOBAL_METRICS
 }
 
 // ── 通用输入组件 ──
@@ -85,40 +133,24 @@ export default function AdminPage() {
     // ── 全局核心指标状态 ──
     const [globalDate, setGlobalDate] = useState(today)
     const globalStorageKey = `daily_summary_${globalDate}`
-    const [globalMetrics, setGlobalMetrics] = useState({
-        quarterlyTarget: '20000000',
-        todayRevenue: '',
-        todayPassengers: '',
-        boxOfficeRevenue: '',
-        boxOfficePassengers: '',
-        todayDispatch: ''
-    })
+    const [globalMetrics, setGlobalMetrics] = useState<GlobalMetricsFormData>(() => loadGlobalMetrics(today))
     const [globalToast, setGlobalToast] = useState<'idle' | 'loading' | 'success'>('idle')
 
     // 页面加载时自动从 LocalStorage 回显
     useEffect(() => {
-        const stored = localStorage.getItem(globalStorageKey)
-        if (stored) {
-            try {
-                setGlobalMetrics(JSON.parse(stored))
-            } catch (e) {
-                console.error("Failed to parse daily summary", e)
-            }
-        } else {
-            setGlobalMetrics({
-                quarterlyTarget: '20000000',
-                todayRevenue: '',
-                todayPassengers: '',
-                boxOfficeRevenue: '',
-                boxOfficePassengers: '',
-                todayDispatch: ''
-            })
-        }
-    }, [globalStorageKey])
+        const nextMetrics = loadGlobalMetrics(globalDate)
+        void Promise.resolve().then(() => setGlobalMetrics(nextMetrics))
+    }, [globalDate])
 
     const handleGlobalChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const { name, value } = e.target
         setGlobalMetrics(prev => ({ ...prev, [name]: value }))
+    }
+
+    const handleGlobalDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const nextDate = e.target.value || today
+        setGlobalDate(nextDate)
+        setGlobalMetrics(loadGlobalMetrics(nextDate))
     }
 
     const saveGlobalMetrics = () => {
@@ -132,14 +164,7 @@ export default function AdminPage() {
 
     const resetGlobalMetrics = () => {
         if (!window.confirm(`确定要清空 ${globalDate} 的全局核心指标吗？`)) return;
-        setGlobalMetrics({
-            quarterlyTarget: '20000000',
-            todayRevenue: '',
-            todayPassengers: '',
-            boxOfficeRevenue: '',
-            boxOfficePassengers: '',
-            todayDispatch: ''
-        })
+        setGlobalMetrics(DEFAULT_GLOBAL_METRICS)
         localStorage.removeItem(globalStorageKey)
     }
 
@@ -148,10 +173,10 @@ export default function AdminPage() {
         const fetchRoutes = async () => {
             const { data } = await supabase.from('route_daily_metrics').select('route_name')
             if (data) {
-                const unique = [...new Set(data.map((r: any) => r.route_name))]
+                const unique = [...new Set((data as Pick<RouteDailyMetricRow, 'route_name'>[]).map(r => r.route_name))]
                 setAvailableRoutes(unique)
-                if (unique.length > 0 && !routeForm.route_name) {
-                    setRouteForm(prev => ({ ...prev, route_name: unique[0] }))
+                if (unique.length > 0) {
+                    setRouteForm(prev => prev.route_name ? prev : { ...prev, route_name: unique[0] })
                 }
             }
         }
@@ -174,18 +199,19 @@ export default function AdminPage() {
                 .eq('record_date', routeForm.record_date)
                 .maybeSingle()
 
-            if (exact) {
+            const exactRow = exact as RouteDailyMetricRow | null
+            if (exactRow) {
                 // ✅ 找到已有记录 → 回填所有字段
                 setRouteForm(prev => ({
                     ...prev,
-                    revenue: String(exact.revenue ?? ''),
-                    passenger_count: String(exact.passenger_count ?? ''),
-                    energy_cost: String(exact.energy_cost ?? ''),
-                    mileage: String(exact.mileage ?? ''),
+                    revenue: String(exactRow.revenue ?? ''),
+                    passenger_count: String(exactRow.passenger_count ?? ''),
+                    energy_cost: String(exactRow.energy_cost ?? ''),
+                    mileage: String(exactRow.mileage ?? ''),
                 }))
                 // 回填自定义指标
-                const cm = (exact as any).custom_metrics
-                if (cm && typeof cm === 'object' && Object.keys(cm).length > 0) {
+                const cm = exactRow.custom_metrics
+                if (isJsonObject(cm) && Object.keys(cm).length > 0) {
                     setCustomMetrics(Object.entries(cm).map(([name, value]) => ({ name, value: String(value) })))
                 } else {
                     setCustomMetrics([])
@@ -208,8 +234,8 @@ export default function AdminPage() {
                     .limit(1)
                     .maybeSingle()
 
-                const latestCm = (latest as any)?.custom_metrics
-                if (latestCm && typeof latestCm === 'object' && Object.keys(latestCm).length > 0) {
+                const latestCm = (latest as Pick<RouteDailyMetricRow, 'custom_metrics'> | null)?.custom_metrics
+                if (isJsonObject(latestCm) && Object.keys(latestCm).length > 0) {
                     // 只复用指标名称，数值留空
                     setCustomMetrics(Object.keys(latestCm).map(name => ({ name, value: '' })))
                 } else {
@@ -322,7 +348,7 @@ export default function AdminPage() {
                             <input
                                 type="date"
                                 value={globalDate}
-                                onChange={(e) => setGlobalDate(e.target.value || today)}
+                                onChange={handleGlobalDateChange}
                                 className="bg-slate-900/80 border border-slate-700/60 rounded-md px-3 py-1.5 text-sm font-medium text-cyan-400 text-center outline-none focus:border-cyan-500/70 shadow-[0_0_10px_rgba(6,182,212,0.1)] focus:shadow-[0_0_15px_rgba(6,182,212,0.3)] transition-all cursor-pointer"
                             />
                         </div>

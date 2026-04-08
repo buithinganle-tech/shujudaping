@@ -22,17 +22,17 @@ interface WidgetPickerProps {
 export default function WidgetPicker({ config, data, isAdmin }: WidgetPickerProps) {
     // 解析高级配置（JSONB 字段）
     const widgetConfig: WidgetConfig = (config.config && typeof config.config === 'object')
-        ? config.config as WidgetConfig
+        ? config.config
         : {};
 
     // 使用数据查询引擎获取线路级历史数据
     const { primary, compare, isLoading, error } = useWidgetData(widgetConfig);
-    const isHidden = !!(widgetConfig as any).isHidden;
+    const isHidden = Boolean(widgetConfig.isHidden);
 
     const handleToggleHide = async (e: React.MouseEvent) => {
         e.preventDefault();
         e.stopPropagation();
-        const newConfig = { ...widgetConfig, isHidden: !isHidden };
+        const newConfig: WidgetConfig = { ...widgetConfig, isHidden: !isHidden };
         await supabase.from('dashboard_configs').update({ config: newConfig }).eq('id', config.id);
     };
 

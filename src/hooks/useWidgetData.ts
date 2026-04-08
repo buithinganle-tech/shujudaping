@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import type { WidgetConfig } from '../types/supabase'
+import type { WidgetConfig, Json, JsonObject } from '../types/supabase'
 
 export interface RouteMetricRow {
     id: string
@@ -10,8 +10,14 @@ export interface RouteMetricRow {
     passenger_count: number
     energy_cost: number
     mileage: number
-    custom_metrics?: Record<string, number>
-    [key: string]: any // allow dynamic metric access
+    custom_metrics?: JsonObject | null
+    [key: string]: Json | number | string | null | undefined // allow dynamic metric access
+}
+
+type DateRangeConfig = {
+    type: 'last_7_days' | 'last_30_days' | 'this_month' | 'last_month' | 'custom' | 'last_month_same_period'
+    start?: string
+    end?: string
 }
 
 export interface WidgetDataResult {
@@ -89,28 +95,23 @@ export function useWidgetData(config: WidgetConfig | undefined): WidgetDataResul
                 } else {
                     setCompare([])
                 }
-            } catch (err: any) {
-                setError(err.message || '未知查询错误')
+            } catch (err: unknown) {
+                const message = err instanceof Error ? err.message : '未知查询错误';
+                setError(message)
             } finally {
                 setIsLoading(false)
             }
         }
 
         fetchData()
-    }, [
-        // 只在配置核心字段变化时重查
-        JSON.stringify(config?.routes),
-        JSON.stringify(config?.compare_routes),
-        JSON.stringify(config?.date_range),
-        JSON.stringify(config?.compare_date_range),
-    ])
+    }, [config])
 
     return { primary, compare, isLoading, error }
 }
 
 // ── 工具函数：将 date_range 配置解析为起止日期字符串 ──
 function resolveDateRange(
-    range?: { type: string; start?: string; end?: string }
+    range?: DateRangeConfig
 ): { start: string | null; end: string | null } {
     if (!range) return { start: null, end: null }
 
@@ -158,7 +159,7 @@ function resolveDateRange(
  */
 function flattenCustomMetrics(rows: RouteMetricRow[]): RouteMetricRow[] {
     return rows.map(row => {
-        if (!row.custom_metrics || typeof row.custom_metrics !== 'object') return row
+        if (!row.custom_metrics || typeof row.custom_metrics !== 'object' || Array.isArray(row.custom_metrics)) return row
         return { ...row, ...row.custom_metrics }
     })
 }
