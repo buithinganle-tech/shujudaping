@@ -481,6 +481,47 @@ const HeaderCards = () => {
         };
     };
 
+    const [ytdRevenue, setYtdRevenue] = useState(0);
+
+    const calcYtdRevenue = useCallback((dateStr: string) => {
+        try {
+            const currentYear = new Date(dateStr).getFullYear();
+            let total = 0;
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                if (key && key.startsWith('daily_summary_')) {
+                    const ds = key.replace('daily_summary_', '');
+                    const dateYear = parseInt(ds.split('-')[0], 10);
+                    // 只要是同一年，且日期小于等于当前选定日期（昨天）
+                    if (dateYear === currentYear && ds <= dateStr) {
+                        const raw = localStorage.getItem(key);
+                        if (raw) {
+                            const parsed = JSON.parse(raw);
+                            total += Number(parsed.todayRevenue) || 0;
+                        }
+                    }
+                }
+            }
+            setYtdRevenue(total);
+        } catch (e) {
+            console.error("YTD Calc error", e);
+        }
+    }, []);
+
+    useEffect(() => {
+        calcYtdRevenue(yesterdayStr);
+    }, [yesterdayStr, calcYtdRevenue]);
+
+    useEffect(() => {
+        const handleSync = () => calcYtdRevenue(yesterdayStr);
+        window.addEventListener('storage', handleSync);
+        window.addEventListener('console-data-updated', handleSync);
+        return () => {
+            window.removeEventListener('storage', handleSync);
+            window.removeEventListener('console-data-updated', handleSync);
+        };
+    }, [yesterdayStr, calcYtdRevenue]);
+
     useEffect(() => {
         const storedYesterday = localStorage.getItem(`daily_summary_${yesterdayStr}`);
         if (storedYesterday) {
@@ -524,7 +565,7 @@ const HeaderCards = () => {
     const paxDiff = calculateDiff(globalMetrics.todayPassengers, dayBeforeGlobal.todayPassengers);
     const boPaxDiff = calculateDiff(globalMetrics.boxOfficePassengers, dayBeforeGlobal.boxOfficePassengers);
 
-    const currentProgress = globalMetrics.todayRevenue;
+    const currentProgress = ytdRevenue;
     const target = globalMetrics.quarterlyTarget;
     const progressPercent = target > 0 ? Math.round((currentProgress / target) * 100) : 0;
     const remaining = Math.max(target - currentProgress, 0);
@@ -680,8 +721,8 @@ const HeaderCards = () => {
                         <div className="absolute inset-0 rounded-full bg-gradient-to-r from-cyan-500/20 via-cyan-400/30 to-cyan-500/20 animate-pulse opacity-50"></div>
                     </div>
                     <div className="flex-1 min-w-0">
-                        <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">季度营收目标进度</div>
-                        <div className="text-[9px] text-cyan-400 mb-1 font-medium">实时完成进度</div>
+                        <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">本年累计营收进度</div>
+                        <div className="text-[9px] text-cyan-400 mb-1 font-medium">YTD累计: ¥{ytdRevenue.toLocaleString()}</div>
                         <div className="h-1 bg-gray-800/60 rounded-full w-full mb-0.5 relative overflow-hidden">
                             <div className="absolute inset-0 overflow-hidden">
                                 <div className="h-full bg-gradient-to-r from-cyan-500 via-cyan-400 to-cyan-500 rounded-full shadow-[0_0_8px_rgba(6,182,212,0.5)]" style={{ width: `${progressPercent}%` }}></div>
@@ -697,7 +738,7 @@ const HeaderCards = () => {
 
                     <div className="relative z-10 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors group-hover:bg-white/5" onClick={() => setActiveModal('revenue')}>
                         <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">昨日总营收</div>
-                        <div className="flex items-baseline relative z-10 w-[60%] truncate pointer-events-none">
+                        <div className="flex items-baseline flex-wrap relative z-10 w-[65%] pr-2 pointer-events-none">
                             <div className="text-3xl font-bold bg-gradient-to-b from-yellow-100 via-amber-300 to-yellow-600 bg-clip-text text-transparent drop-shadow-[0_0_12px_rgba(251,191,36,0.5)] leading-tight">
                                 ¥<AnimatedNumber value={globalMetrics.todayRevenue} />
                             </div>
@@ -710,7 +751,7 @@ const HeaderCards = () => {
 
                     <div className="relative z-10 mt-1 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors" onClick={() => setActiveModal('passengers')}>
                         <div className="text-gray-400 text-[10px] mt-1 mb-0">昨日总人数</div>
-                        <div className="flex items-baseline relative z-10 w-[60%] truncate pointer-events-none">
+                        <div className="flex items-baseline flex-wrap relative z-10 w-[65%] pr-2 pointer-events-none">
                             <div className="text-lg font-bold text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.4)] leading-tight">
                                 <AnimatedNumber value={globalMetrics.todayPassengers} suffix=" 人" />
                             </div>
@@ -727,7 +768,7 @@ const HeaderCards = () => {
 
                     <div className="relative z-10 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors" onClick={() => setActiveModal('boxOfficeRevenue')}>
                         <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">昨日票房营收</div>
-                        <div className="flex items-baseline relative z-10 w-[60%] truncate pointer-events-none">
+                        <div className="flex items-baseline flex-wrap relative z-10 w-[65%] pr-2 pointer-events-none">
                             <div className="text-3xl font-bold bg-gradient-to-b from-violet-100 via-purple-300 to-violet-500 bg-clip-text text-transparent drop-shadow-[0_0_12px_rgba(167,139,250,0.5)] leading-tight">
                                 ¥<AnimatedNumber value={globalMetrics.boxOfficeRevenue} />
                             </div>
@@ -740,7 +781,7 @@ const HeaderCards = () => {
 
                     <div className="relative z-10 mt-1 w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors" onClick={() => setActiveModal('boxOfficePassengers')}>
                         <div className="text-gray-400 text-[10px] mt-1 mb-0">昨日票房人数</div>
-                        <div className="flex items-baseline relative z-10 w-[60%] truncate pointer-events-none">
+                        <div className="flex items-baseline flex-wrap relative z-10 w-[65%] pr-2 pointer-events-none">
                             <div className="text-lg font-bold text-cyan-300 drop-shadow-[0_0_8px_rgba(34,211,238,0.4)] leading-tight">
                                 <AnimatedNumber value={globalMetrics.boxOfficePassengers} suffix=" 人" />
                             </div>
@@ -757,7 +798,7 @@ const HeaderCards = () => {
 
                     <div className="relative z-10 flex-1 flex flex-col justify-center w-full cursor-pointer hover:bg-white/5 p-1 -mx-1 rounded-lg transition-colors group-hover:bg-white/5" onClick={() => setActiveModal('dispatch')}>
                         <div className="text-gray-400 text-[10px] mb-0.5 font-medium tracking-wide">昨日总发班数</div>
-                        <div className="flex items-baseline relative z-10 w-[60%] truncate pointer-events-none">
+                        <div className="flex items-baseline flex-wrap relative z-10 w-[65%] pr-2 pointer-events-none">
                             <div className="text-4xl font-bold text-orange-300 drop-shadow-[0_0_12px_rgba(251,146,60,0.5)] leading-tight">
                                 <AnimatedNumber value={globalMetrics.todayDispatch} suffix=" 趟" />
                             </div>
