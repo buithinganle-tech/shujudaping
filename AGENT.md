@@ -18,7 +18,7 @@ Agent 在此代码库中运行的工作规则手册。
 | 阶段 | 状态 | 描述 | 完成时间 |
 |------|------|------|--------|
 | **类型治理** | ✅ 已完成 | 消除 any 类型（33→0），建立统一类型定义 `src/types/domain.ts` |
-| 大文件拆分 | ⏳ 未开始 | Dashboard.tsx、OperationConsole.tsx 拆分为可维护模块 |
+| 大文件拆分 | ✅ 已完成 | Dashboard.tsx、OperationConsole.tsx 已拆分为可维护模块 |
 | 状态治理 | ⏳ 未开始 | 修复 React Hooks 问题，稳定状态管理 |
 | 性能优化 | ⏳ 未开始 | 路由懒加载、列表虚拟化、存储防抖 |
 
@@ -28,7 +28,7 @@ Agent 在此代码库中运行的工作规则手册。
 - 扩展 `src/types/supabase.ts` - 添加 `custom_metrics` JSONB 字段
 - 消除所有 any 类型使用（从 33 处减少到 0 处）
 
-**当前状态**：Phase1 已合并到当前工作区，可按计划进入第二阶段
+**当前状态**：Phase1、Phase2 已完成，可按计划进入第三阶段
 
 ## 2. 真理源与系统地图
 
@@ -45,7 +45,7 @@ Agent 在此代码库中运行的工作规则手册。
 
 高风险区域：
 
-- 页面文件过大 (Dashboard.tsx ~80KB, OperationConsole.tsx ~82KB)
+- 页面已完成结构拆分 (Dashboard.tsx 125 行, OperationConsole.tsx 136 行)
 - LocalStorage 与 Supabase 双数据模型
 - Excel 日期解析与列映射
 - ECharts 配置与业务规则紧耦合

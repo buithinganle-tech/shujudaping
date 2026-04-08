@@ -56,7 +56,7 @@ npm run preview  # 本地预览生产构建
 
 ### 高风险区域
 
-- 页面文件过大 (Dashboard.tsx ~80KB, OperationConsole.tsx ~82KB)
+- 页面结构拆分已完成 (Dashboard.tsx 125 行, OperationConsole.tsx 136 行)
 - LocalStorage 与 Supabase 双数据模型
 - Excel 日期解析与列映射
 - ECharts 配置与业务规则紧耦合
@@ -78,12 +78,12 @@ VITE_SUPABASE_KEY=your_supabase_anon_key
 
 ## 结构治理进度
 
-**当前状态**：第一阶段（类型治理）已完成 ✅
+**当前状态**：第一阶段（类型治理）与第二阶段（大文件拆分）已完成 ✅
 
 | 阶段 | 状态 | 进度 |
 |------|------|------|
 | 第一阶段：类型治理 | ✅ 已完成 | any 类型 33→0 处 |
-| 第二阶段：大文件拆分 | ⏳ 未开始 | Dashboard.tsx、OperationConsole.tsx 拆分 |
+| 第二阶段：大文件拆分 | ✅ 已完成 | Dashboard.tsx 125 行，OperationConsole.tsx 136 行 |
 | 第三阶段：状态治理 | ⏳ 未开始 | React Hooks 问题修复 |
 | 第四阶段：性能优化 | ⏳ 未开始 | 懒加载、虚拟化、防抖 |
 
