@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import ReactECharts from 'echarts-for-react';
+import ReactECharts from '../EChart';
 
 type Props = {
     title: string;

@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import ReactECharts from 'echarts-for-react';
+import ReactECharts from './EChart';
 import { BarChart2 } from 'lucide-react';
 import type { CompanyMetric } from '../App';
 

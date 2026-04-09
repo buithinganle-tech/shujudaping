@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import ReactECharts from 'echarts-for-react';
+import ReactECharts from '../EChart';
 import type { RouteData, RouteKey } from '../../types/domain';
 import { buildRouteRollingOption } from './options';
 

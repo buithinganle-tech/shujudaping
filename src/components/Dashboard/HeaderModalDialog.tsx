@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import ReactECharts from 'echarts-for-react';
+import ReactECharts from '../EChart';
 import { buildHeaderModalOption, type HeaderModalData, type HeaderModalKey } from './options';
 
 type Props = {

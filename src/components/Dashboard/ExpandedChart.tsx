@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import ReactECharts from 'echarts-for-react';
+import ReactECharts from '../EChart';
 import { AnimatePresence, motion } from 'framer-motion';
 import { generateTimeSeriesData } from '../../builders/dashboardData';
 import type { ChartTab } from '../../types/domain';

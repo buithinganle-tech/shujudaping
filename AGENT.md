@@ -19,8 +19,8 @@ Agent 在此代码库中运行的工作规则手册。
 |------|------|------|--------|
 | **类型治理** | ✅ 已完成 | 消除 any 类型（33→0），建立统一类型定义 `src/types/domain.ts` |
 | 大文件拆分 | ✅ 已完成 | Dashboard.tsx、OperationConsole.tsx 已拆分为可维护模块 |
-| 状态治理 | ⏳ 未开始 | 修复 React Hooks 问题，稳定状态管理 |
-| 性能优化 | ⏳ 未开始 | 路由懒加载、列表虚拟化、存储防抖 |
+| 状态治理 | ✅ 已完成 | 修复关键 React Hooks 问题，拆出 AdminPage 状态 hooks，稳定异步回显与数据依赖 |
+| 性能优化 | ✅ 已完成 | 路由懒加载、Excel 导入器按需加载、图表计算稳定化、分页优化与 vendor 分包 |
 
 **关键成果（类型治理）**：
 - 新建 `src/types/domain.ts` - 统一业务类型定义
@@ -28,7 +28,7 @@ Agent 在此代码库中运行的工作规则手册。
 - 扩展 `src/types/supabase.ts` - 添加 `custom_metrics` JSONB 字段
 - 消除所有 any 类型使用（从 33 处减少到 0 处）
 
-**当前状态**：Phase1、Phase2 已完成，可按计划进入第三阶段
+**当前状态**：Phase1、Phase2、Phase3、Phase4 已完成；当前进入性能收口与包体持续优化阶段
 
 ## 2. 真理源与系统地图
 

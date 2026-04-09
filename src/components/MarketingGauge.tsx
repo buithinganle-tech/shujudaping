@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import ReactECharts from 'echarts-for-react';
+import ReactECharts from './EChart';
 import { Megaphone } from 'lucide-react';
 
 interface Props { totalEngagement: number }
