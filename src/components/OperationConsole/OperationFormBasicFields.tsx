@@ -15,6 +15,7 @@ type OperationFormBasicFieldsProps = {
   vehicles: number;
   regularCapacity: number;
   overtimeCapacity: number;
+  totalCapacity?: number;
   otValidCount: number;
   estimatedEnergy: number;
   updateField: <K extends keyof FormData>(key: K, value: FormData[K]) => void;
@@ -30,6 +31,7 @@ export function OperationFormBasicFields({
   vehicles,
   regularCapacity,
   overtimeCapacity,
+  totalCapacity = 0,
   otValidCount,
   estimatedEnergy,
   updateField,
@@ -75,18 +77,18 @@ export function OperationFormBasicFields({
             今日载客人数 <span className="text-red-400">*</span>
           </label>
           <div className="relative">
-            <input
-              type="number"
-              inputMode="numeric"
-              value={form.passengerCount}
-              onChange={(e) => updateField('passengerCount', e.target.value)}
-              placeholder={currentSeats > 0 ? `总运力${currentSeats}` : '—'}
-              disabled={!form.routeKey}
-              className={INPUT_CLASS}
-            />
-            {currentSeats > 0 && form.passengerCount && (
+          <input
+            type="number"
+            inputMode="numeric"
+            value={form.passengerCount}
+            onChange={(e) => updateField('passengerCount', e.target.value)}
+            placeholder={totalCapacity > 0 ? `总运力${totalCapacity}` : '—'}
+            disabled={!form.routeKey}
+            className={INPUT_CLASS}
+          />
+            {totalCapacity > 0 && form.passengerCount && (
               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-gray-500">
-                {Math.round((parseInt(form.passengerCount) || 0) / currentSeats * 100)}%
+                {Math.round((parseInt(form.passengerCount) || 0) / totalCapacity * 100)}%
               </span>
             )}
           </div>
@@ -153,7 +155,7 @@ export function OperationFormBasicFields({
         <div className="mt-4 text-[11px] text-cyan-400/80 bg-cyan-500/5 border border-cyan-500/15 rounded-xl px-4 py-2.5 font-mono">
           常规运力：{regularCapacity}座 ({vehicles}辆×{currentSeats}座×{selectedCfg?.trips}趟×2回)
           {overtimeCapacity > 0 && <> + 加班运力：{overtimeCapacity}座 ({otValidCount}车)</>}
-          + <span className="text-white font-semibold">总计 {regularCapacity + overtimeCapacity}座</span>
+          + <span className="text-white font-semibold">总计 {totalCapacity}座</span>
         </div>
       )}
     </>

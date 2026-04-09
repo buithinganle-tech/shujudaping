@@ -10,6 +10,7 @@ type OperationFormPanelProps = {
   vehicles: number;
   regularCapacity: number;
   overtimeCapacity: number;
+  totalCapacity: number;
   otValidCount: number;
   estimatedEnergy: number;
   canSubmit: boolean;

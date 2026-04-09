@@ -19,6 +19,18 @@
 
 本大屏为集团管理层提供实时数据支撑，用于日常营收决策与项目进度管控。
 
+## 📍 当前状态
+
+| 阶段 | 状态 | 说明 |
+|------|------|------|
+| 类型治理 | ✅ 已完成 | `any` 已清零，统一类型入口已建立 |
+| 大文件拆分 | ✅ 已完成 | Dashboard / OperationConsole 已拆为页面编排层 |
+| 状态治理 | ✅ 已完成 | 关键 Hook 问题、异步回显与派生状态已收口 |
+| 性能优化 | ✅ 已完成 | 路由懒加载、重型模块分包、图表稳定化已落地 |
+| 新功能开发 | ⏳ 待启动 | 以下一阶段确认需求为主，现有治理成果作为功能开发基线 |
+
+当前默认进入“新功能开发准备阶段”。后续功能任务建议先对齐 [docs/PRD.md](./docs/PRD.md)，并遵守统一工程流程 [docs/EngineeringWorkflow.md](./docs/EngineeringWorkflow.md)。
+
 ## 🚀 快速开始
 
 ### 1. 安装依赖
@@ -51,6 +63,21 @@ npm run dev
 
 在浏览器打开 `http://localhost:5173` 即可预览大屏。
 
+## 🧭 页面入口
+
+- `/`：Dashboard 大屏展示
+- `/admin`：数据录入
+- `/console`：运控中心 / Excel 导入
+
+## 📚 文档导航
+
+- [docs/PRD.md](./docs/PRD.md)：产品需求与下一阶段功能入口
+- [docs/Design.md](./docs/Design.md)：技术架构与设计方案
+- [docs/UserGuide.md](./docs/UserGuide.md)：录入端使用说明
+- [docs/EngineeringWorkflow.md](./docs/EngineeringWorkflow.md)：统一工程 SOP
+- [AGENT.md](./AGENT.md)：AI / 代理执行摘要
+- [CLAUDE.md](./CLAUDE.md)：人类协作摘要
+
 ## 🗃️ 数据库结构
 
 `company_metrics` 表核心字段：
@@ -77,10 +104,17 @@ npm run dev
 
 ## ✨ 特色功能 (v2.0+)
 
-- **昨日实战大屏**：全局时宜偏移至“昨日”，确保管理层看到的永远是经过完整核算的经营复盘数据，环比逻辑自动对准“前日”。
+- **昨日实战大屏**：全局时域偏移至“昨日”，确保管理层看到的永远是经过完整核算的经营复盘数据，环比逻辑自动对准“前日”。
 - **Excel 自动化解析 (V2)**：支持拖拽上传财务标准报表，实现秒级线路数据（湘乡、花石、石鼓等）的精准物理映射，彻底告别手工录入。
 - **智能汇总存储 (Daily Summary)**：自动计算全线营收总和与人数总和，支持 LocalStorage 缓存与 Supabase 实时持久化双模运行。
 - **动态下钻分析**：点击顶部指标卡可弹出全月趋势深度图表，支持平均值线与多维度对比。
+
+## 🧱 当前工程基线
+
+- 页面职责已固定：`pages/` 只做页面编排，`components/` 负责展示，`hooks/` 负责状态与派生值
+- 统一类型入口为 `src/types/domain.ts`
+- LocalStorage 与 Supabase 并存，导入、汇总、联动逻辑不可随意改字段名或事件语义
+- Dashboard / OperationConsole / AdminPage 属于高风险区域，涉及跨模块改动时建议使用子 AGENT 流程
 
 ## 🛠️ 核心架构与技术栈 (SKILLS)
 

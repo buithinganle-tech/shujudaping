@@ -20,6 +20,7 @@ type OperationFormEditorProps = {
   vehicles: number;
   regularCapacity: number;
   overtimeCapacity: number;
+  totalCapacity?: number;
   otValidCount: number;
   estimatedEnergy: number;
   canSubmit: boolean;
@@ -40,6 +41,7 @@ export function OperationFormEditor(props: OperationFormEditorProps) {
     vehicles,
     regularCapacity,
     overtimeCapacity,
+    totalCapacity,
     otValidCount,
     estimatedEnergy,
     canSubmit,
@@ -85,6 +87,7 @@ export function OperationFormEditor(props: OperationFormEditorProps) {
         vehicles={vehicles}
         regularCapacity={regularCapacity}
         overtimeCapacity={overtimeCapacity}
+        totalCapacity={totalCapacity}
         otValidCount={otValidCount}
         estimatedEnergy={estimatedEnergy}
         updateField={updateField}

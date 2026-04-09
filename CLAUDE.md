@@ -1,92 +1,114 @@
 # CLAUDE.md
 
-本文件为 Claude Code (claude.ai/code) 在此代码库中工作时提供指导。
+本文件面向人类协作者与 Claude Code，说明项目背景、模块边界、当前进度和协作约束。统一工程流程以 [docs/EngineeringWorkflow.md](./docs/EngineeringWorkflow.md) 为准；本文件只保留项目上下文和协作摘要。
 
 ## 项目概述
 
-湘潭交运集团数字化指挥中心 —— 用于监控 5 个运营节点的营收、客流和项目进度的实时大屏。基于 Vite + React 19 + Tailwind CSS v4 + ECharts + Supabase 构建。
+湘潭交运集团数字化指挥中心，用于监控多个运营节点的营收、客流、项目进度与运控数据。技术栈为 Vite + React 19 + TypeScript + Tailwind CSS v4 + Supabase + ECharts。
+
+### 技术栈
+
+- 前端：Vite + React 19 + TypeScript + Tailwind CSS v4
+- 图表：Apache ECharts
+- 后端：Supabase（PostgreSQL + Realtime）
+- 部署：Vercel + 腾讯云 EdgeOne
 
 ## 常用命令
 
 ```bash
-npm run dev      # 启动开发服务器 (localhost:5173)
-npm run build    # TypeScript 检查 + 生产构建 (tsc -b && vite build)
-npm run lint     # ESLint 代码检查
-npm run preview  # 本地预览生产构建
+npm run dev
+npm run build
+npm run lint
+npm run preview
 ```
 
-## 架构
+## 协作文档真理源
 
-### 技术栈
-- **前端**: Vite + React 19 + TypeScript + Tailwind CSS v4
-- **图表**: Apache ECharts (通过 echarts-for-react)
-- **后端**: Supabase (PostgreSQL + Realtime 实时 websocket)
-- **部署**: Vercel (海外) + 腾讯云 EdgeOne (国内)
+- 产品需求：`docs/PRD.md`
+- 技术架构：`docs/Design.md`
+- 用户操作：`docs/UserGuide.md`
+- 工程 SOP：`docs/EngineeringWorkflow.md`
+- 代理执行手册：`AGENT.md`
 
-### 页面路由
-- `/` - 大屏展示页 (主显示)
-- `/admin` - 数据录入页 (手动填报)
-- `/console` - 运控中心 (Excel 导入)
+如果这些文档和当前代码不一致，先确认当前分支状态，再决定是否更新文档；不要把外部分支或 worktree 成果写成当前分支事实。
+
+## 系统地图
+
+### 路由
+
+- `/`：Dashboard 大屏展示
+- `/admin`：数据录入
+- `/console`：运控中心 / Excel 导入
 
 ### 核心架构模式
 
-**"昨日"时域偏移**: 大屏默认展示昨日数据，而非今日。这确保管理层看到的是完整核算后的经营复盘数据。所有趋势图、指标卡和对比分析都以"昨日"为 T-0 基准。
-
-**JSONB 动态扩展**: `route_daily_metrics` 表使用 `custom_metrics` JSONB 列实现无 Schema 的指标扩展。`useWidgetData` 钩子通过 `flattenCustomMetrics()` 将其平铺到行对象中，使动态指标可像原生列一样访问。
-
-**双端存储**: LocalStorage (本地汇总、操作记录) + Supabase (结构化持久数据)。Excel 导入会同时写入两端。
-
-**Excel 导入引擎**: 采用严格的物理列映射 (A=日期, C/D=湘乡, E/F=花石 等)，而非关键词匹配。Excel 序列日期通过 `new Date((serial - 25569) * 86400 * 1000)` 转换，并处理 UTC+8 时区偏移。
+- “昨日”时域偏移：大屏默认展示昨日完整数据
+- JSONB 动态扩展：`custom_metrics` 通过 `flattenCustomMetrics()` 平铺使用
+- 双端存储：LocalStorage + Supabase
+- Excel 严格列映射：基于固定列位而不是关键词匹配
 
 ### 数据库表
 
 | 表名 | 用途 |
 |------|------|
 | `company_metrics` | 分公司级汇总：日营收、客流、包车营收、项目进度、安全天数 |
-| `route_daily_metrics` | 线路每日明细：营收、人数、能耗、里程、custom_metrics (JSONB) |
-| `dashboard_configs` | 大屏组件配置 (动态挂载) |
+| `route_daily_metrics` | 线路每日明细：营收、人数、能耗、里程、`custom_metrics` |
+| `dashboard_configs` | 大屏组件配置 |
 
 ### 目录职责
 
-- `pages/` - 仅用于页面组装。Dashboard.tsx、AdminPage.tsx、OperationConsole.tsx 已较大，新逻辑应提取到其他目录。
-- `components/` - 可复用的展示组件 (图表、卡片、弹窗)
-- `hooks/` - 数据获取、状态同步、派生视图数据 (如 `useWidgetData`)
-- `lib/` - 外部服务连接 (Supabase 客户端)
-- `types/` - 共享 TypeScript 类型 (数据库 Schema、WidgetConfig 等)
+- `pages/`：页面状态编排与组件组合
+- `components/`：展示组件与局部交互
+- `hooks/`：状态同步、异步查询、派生状态
+- `config/`：静态配置
+- `utils/` / `builders/`：纯工具与构建逻辑
+- `storage/`：本地持久化逻辑
+- `lib/`：外部服务连接
+- `types/`：共享类型真理源
 
-### 高风险区域
+## 当前项目状态
 
-- 页面结构拆分已完成 (Dashboard.tsx 125 行, OperationConsole.tsx 136 行)
-- LocalStorage 与 Supabase 双数据模型
-- Excel 日期解析与列映射
-- ECharts 配置与业务规则紧耦合
+| 阶段 | 状态 | 说明 |
+|------|------|------|
+| 第一阶段：类型治理 | ✅ 已完成 | `any` 已清零，统一类型入口已建立 |
+| 第二阶段：大文件拆分 | ✅ 已完成 | Dashboard / OperationConsole 已拆为页面编排层 |
+| 第三阶段：状态治理 | ✅ 已完成 | AdminPage 状态 hooks、异步回显保护、稳定依赖已落地 |
+| 第四阶段：性能优化 | ✅ 已完成 | 路由懒加载、模块分包、图表稳定化、分页优化已落地 |
+| 第五阶段：新功能开发 | ⏳ 待启动 | 以 PRD 中已确认需求为准，治理成果作为后续功能开发基线 |
+
+当前进入“新功能开发准备阶段”。默认优先对齐 [docs/PRD.md](./docs/PRD.md) 中已确认需求，并在功能开发中继续遵守现有结构边界、状态纪律和性能约束。
 
 ## 环境配置
 
 复制 `.env.example` 为 `.env` 并配置：
-```
+
+```bash
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_KEY=your_supabase_anon_key
 ```
 
-## 真理源文档
+## 协作重点
 
-- 产品需求: `docs/PRD.md`
-- 技术架构: `docs/Design.md`
-- 用户操作: `docs/UserGuide.md`
-- Agent 运行规则: `AGENT.md`
+高风险区域：
 
-## 结构治理进度
+- LocalStorage 与 Supabase 双数据模型
+- Excel 日期解析与列映射
+- Dashboard / OperationConsole / AdminPage 的跨模块联动
+- ECharts 配置、懒加载边界和图表包体积
 
-**当前状态**：第一阶段（类型治理）、第二阶段（大文件拆分）、第三阶段（状态治理）与第四阶段（性能优化）已完成 ✅
+协作规则摘要：
 
-| 阶段 | 状态 | 进度 |
-|------|------|------|
-| 第一阶段：类型治理 | ✅ 已完成 | any 类型 33→0 处 |
-| 第二阶段：大文件拆分 | ✅ 已完成 | Dashboard.tsx 125 行，OperationConsole.tsx 136 行 |
-| 第三阶段：状态治理 | ✅ 已完成 | AdminPage 状态 hooks、异步回显保护、稳定依赖与 Fast Refresh 边界清理 |
-| 第四阶段：性能优化 | ✅ 已完成 | 路由/弹层懒加载、vendor 分包、图表渲染稳定化、Excel 预览与历史分页 |
+- 复杂任务默认走子 AGENT 模式，主导者负责冻结约束、审查和合并
+- 结构治理、状态治理、性能优化默认不改业务规则、字段名、事件名和存储结构
+- Derived State 只能有一个真理源，页面与组件不能各算一份
+- 任务完成后必须同步文档口径，至少检查 `AGENT.md`、`CLAUDE.md` 与 `docs/EngineeringWorkflow.md`
 
-**成果**：
-- 新建 `src/types/domain.ts` 统一类型定义
-- 扩展 `src/types/supabase.ts` 添加 `custom_metrics` 字段
+## 回归清单
+
+默认手动回归优先看这几条：
+
+- `/` Dashboard 指标卡、弹层图表、懒加载边界
+- `/admin` 线路切换、日期回显、异步请求保护
+- `/console` 表单派生状态、Excel 导入、历史记录、模板下载
+- `custom_metrics` 读写展示
+- `console-data-updated` 和本地汇总联动

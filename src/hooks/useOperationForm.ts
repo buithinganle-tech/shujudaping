@@ -154,6 +154,7 @@ export function useOperationForm() {
         vehicles,
         regularCapacity,
         overtimeCapacity,
+        totalCapacity,
         otValidCount,
         estimatedEnergy,
         canSubmit,

@@ -25,6 +25,7 @@ export default function OperationConsole() {
         vehicles,
         regularCapacity,
         overtimeCapacity,
+        totalCapacity,
         otValidCount,
         estimatedEnergy,
         canSubmit,
@@ -49,11 +50,11 @@ export default function OperationConsole() {
                             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600/80 to-cyan-600/80 text-white text-sm font-medium shadow-lg shadow-blue-900/30 hover:shadow-cyan-500/30 hover:scale-105 transition-all cursor-pointer"
                         >
                             <ArrowLeft className="w-4 h-4" />
-                            ??????
+                            回到数据大屏
                         </button>
                         <div className="hidden md:block h-6 w-px bg-white/10" />
                         <h1 className="hidden md:block text-lg font-bold tracking-wide bg-gradient-to-r from-gray-100 to-gray-400 bg-clip-text text-transparent">
-                            ???????
+                            填报操作台
                         </h1>
                     </div>
                     <div className="flex items-center gap-3">
@@ -73,7 +74,7 @@ export default function OperationConsole() {
 
                 <div className="flex items-center justify-between mb-6">
                     <h1 className="md:hidden text-xl font-bold tracking-wide bg-gradient-to-r from-gray-100 to-gray-400 bg-clip-text text-transparent">
-                        ???????
+                        ？？？？？
                     </h1>
                     {!showImporter && (
                         <button
@@ -81,7 +82,7 @@ export default function OperationConsole() {
                             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600/20 border border-emerald-500/30 text-emerald-400 text-sm font-medium hover:bg-emerald-600/30 hover:scale-[1.02] transition-all cursor-pointer"
                         >
                             <FileSpreadsheet className="w-4 h-4" />
-                            Excel ????
+                            Excel导入
                         </button>
                     )}
                 </div>
@@ -97,7 +98,7 @@ export default function OperationConsole() {
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
                     <div className="md:col-span-4 lg:col-span-3 space-y-4">
                         <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-5">
-                            <h2 className="text-sm font-semibold text-gray-300 mb-4 tracking-wide">??????</h2>
+                            <h2 className="text-sm font-semibold text-gray-300 mb-4 tracking-wide">公营线路</h2>
                             <div className="space-y-3">
                                 {routeKeys.map(routeKey => (
                                     <RouteThumb
@@ -128,6 +129,7 @@ export default function OperationConsole() {
                         vehicles={vehicles}
                         regularCapacity={regularCapacity}
                         overtimeCapacity={overtimeCapacity}
+                        totalCapacity={totalCapacity}
                         otValidCount={otValidCount}
                         estimatedEnergy={estimatedEnergy}
                         canSubmit={canSubmit}
