@@ -60,6 +60,7 @@ export interface RouteData {
     overtimeTotalVehicles: number;
     overtimeTotalSeats: number;
     hasSubmitted: boolean;
+    energyMetrics: import('./energy').EnergyMetrics;
 }
 
 /** 鎺у埗鍙版彁浜ょ殑璁板綍锛堝瓨鍌ㄥ眰锛岀敤浜?localStorage锛?*/

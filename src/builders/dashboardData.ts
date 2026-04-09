@@ -1,5 +1,6 @@
 ﻿import { BUS_LINE_CONFIG } from '../config/dashboard';
 import type { RouteData, RouteKey, SubmittedRecord as ConsoleRecord } from '../types/domain';
+import { getRouteEnergyMetrics } from '../utils/routeEnergy';
 
 function getConsoleRecordsByDate(dateStr: string): Partial<Record<RouteKey, ConsoleRecord>> {
     try {
@@ -36,6 +37,7 @@ export function buildRoutesFromConfig(dateStr: string): RouteData[] {
             const usingSmallSeats = cfg.seatOptions && seats === cfg.seatOptions[0];
             const overtimeTotalVehicles = overtimeList.length;
             const overtimeTotalSeats = overtimeList.reduce((sum, entry) => sum + entry.seats * entry.trips * 2, 0);
+            const energyMetrics = getRouteEnergyMetrics(key, cfg.fuelType, dateStr, submitted);
 
             return {
                 id: key,
@@ -59,8 +61,11 @@ export function buildRoutesFromConfig(dateStr: string): RouteData[] {
                 overtimeTotalVehicles,
                 overtimeTotalSeats,
                 hasSubmitted: true,
+                energyMetrics,
             };
         }
+
+        const energyMetrics = getRouteEnergyMetrics(key, cfg.fuelType, dateStr, null);
 
         return {
             id: key,
@@ -84,6 +89,7 @@ export function buildRoutesFromConfig(dateStr: string): RouteData[] {
             overtimeTotalVehicles: 0,
             overtimeTotalSeats: 0,
             hasSubmitted: false,
+            energyMetrics,
         };
     });
 }

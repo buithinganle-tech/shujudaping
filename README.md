@@ -115,6 +115,7 @@ npm run dev
 - 统一类型入口为 `src/types/domain.ts`
 - LocalStorage 与 Supabase 并存，导入、汇总、联动逻辑不可随意改字段名或事件语义
 - Dashboard / OperationConsole / AdminPage 属于高风险区域，涉及跨模块改动时建议使用子 AGENT 流程
+- `src/config/monthlyEnergy.ts` 当前仅作为过渡期硬编码的月度能耗基准配置；第一批仅接入花石、湘乡的 2026-03 封账数据，后续应迁移至 Supabase 配置表
 
 ## 🛠️ 核心架构与技术栈 (SKILLS)
 

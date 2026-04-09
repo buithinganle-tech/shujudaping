@@ -19,6 +19,16 @@ export default function RouteCard({ route, isAdminMode, onNameChange }: Props) {
     const isOverload = loadRate > 100;
     const fuelLabel = route.fuelType === 'electric' ? '电' : '油';
     const rollingBarOption = useMemo(() => buildRouteRollingOption(route.id), [route.id]);
+    const perTripLabel = route.fuelType === 'electric' ? '单趟平均电耗' : '单趟平均油耗';
+    const energyValue = route.energyMetrics.avgConsumptionPerTrip === null
+        ? '--'
+        : `${route.energyMetrics.avgConsumptionPerTrip.toFixed(2)} ${route.energyMetrics.avgConsumptionUnit}`;
+    const actualCostValue = route.energyMetrics.costPerPassenger === null
+        ? '-- /人'
+        : `¥${route.energyMetrics.costPerPassenger.toFixed(1)} /人`;
+    const optimalCostValue = route.energyMetrics.optimalCostPerPassenger === null
+        ? '最优 --'
+        : `最优 ¥${route.energyMetrics.optimalCostPerPassenger.toFixed(1)}`;
 
     return (
         <div className={`backdrop-blur-xl border rounded-xl p-3 flex flex-col transition-all duration-300 relative h-full min-h-[280px] hover:scale-[1.01] cursor-pointer group ${borderGlow}`}>
@@ -49,6 +59,33 @@ export default function RouteCard({ route, isAdminMode, onNameChange }: Props) {
                     <span className="text-gray-500 text-[9px]">7天营收</span>
                     <ReactECharts option={rollingBarOption} style={{ height: '50px', width: '100%' }} />
                 </div>
+
+                {route.hasSubmitted && (
+                    <div className="my-2 rounded-xl border border-white/8 bg-black/15 px-3 py-2.5">
+                        <div className="text-center mb-2">
+                            <div className="text-[9px] text-gray-500">{perTripLabel}</div>
+                            <div className="text-sm font-semibold text-cyan-300 font-mono">
+                                {energyValue}
+                            </div>
+                        </div>
+                        <div className="text-center">
+                            <div className="text-[9px] text-gray-500 mb-0.5">双轨人均成本</div>
+                            <div className="flex items-end justify-center gap-2 flex-wrap leading-none">
+                                <span className="text-[18px] font-bold text-blue-200 font-mono drop-shadow-[0_0_8px_rgba(147,197,253,0.2)]">
+                                    {actualCostValue}
+                                </span>
+                                <span className="text-[10px] font-medium text-emerald-300/70">
+                                    ({optimalCostValue})
+                                </span>
+                            </div>
+                        </div>
+                        {!route.energyMetrics.hasBaseline && (
+                            <div className="mt-2 text-center text-[8px] text-amber-400/70">
+                                缺少上月基准
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 <div className="mt-auto border-t border-white/5 pt-2 flex-1 flex flex-col justify-end">
                     {route.hasSubmitted ? (

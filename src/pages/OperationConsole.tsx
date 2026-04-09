@@ -74,7 +74,7 @@ export default function OperationConsole() {
 
                 <div className="flex items-center justify-between mb-6">
                     <h1 className="md:hidden text-xl font-bold tracking-wide bg-gradient-to-r from-gray-100 to-gray-400 bg-clip-text text-transparent">
-                        ？？？？？
+                        填报操作台
                     </h1>
                     {!showImporter && (
                         <button

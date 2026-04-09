@@ -102,6 +102,7 @@ VITE_SUPABASE_KEY=your_supabase_anon_key
 - 结构治理、状态治理、性能优化默认不改业务规则、字段名、事件名和存储结构
 - Derived State 只能有一个真理源，页面与组件不能各算一份
 - 任务完成后必须同步文档口径，至少检查 `AGENT.md`、`CLAUDE.md` 与 `docs/EngineeringWorkflow.md`
+- `src/config/monthlyEnergy.ts` 是月度能耗基准的过渡期硬编码入口；第一批仅接入花石、湘乡的 2026-03 封账数据，其他线路缺基准时应显示 `--`
 
 ## 回归清单
 
