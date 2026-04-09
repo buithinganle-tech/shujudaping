@@ -4,7 +4,7 @@ import HeaderMetricCard from './HeaderMetricCard';
 import HeaderModalDialog from './HeaderModalDialog';
 import { buildAreaSparklineOption, buildBarSparklineOption, type HeaderModalKey } from './options';
 import { AnimatedNumber, DiffIndicator } from './HeaderAtoms';
-import { calculateDiff, calculateYtdRevenue, readSummaryMetrics } from './shared';
+import { calculateDiff, calculateYtdRevenue, readSummaryMetrics } from '../../utils/dashboardMetrics';
 import { toDateStr } from '../../utils/date';
 
 export default function HeaderCards() {

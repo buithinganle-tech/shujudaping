@@ -1,8 +1,10 @@
-import { useState, useEffect } from 'react'
+﻿import { useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { Link } from 'react-router-dom'
 import { Send, CheckCircle, AlertCircle, ArrowLeft, BarChart2, Loader2, Route, Building2, PlusCircle, Trash2 } from 'lucide-react'
-import type { Database, JsonObject } from '../types/supabase'
+import { useGlobalMetrics } from '../hooks/useGlobalMetrics'
+import { useAvailableRoutes } from '../hooks/useAvailableRoutes'
+import { useAdminRouteEcho } from '../hooks/useAdminRouteEcho'
 
 // ── 分公司数据录入（原有功能） ─────────────────────────
 const BRANCHES = ['湘潭客运分公司', '易俗河汽车站', '湘乡汽车站', '韶山汽车站', '公交集团']
@@ -35,58 +37,11 @@ interface RouteFormData {
     mileage: string
 }
 
-interface GlobalMetricsFormData {
-    quarterlyTarget: string
-    todayRevenue: string
-    todayPassengers: string
-    boxOfficeRevenue: string
-    boxOfficePassengers: string
-    todayDispatch: string
-}
-
-type RouteDailyMetricRow = Database['public']['Tables']['route_daily_metrics']['Row']
-
 const today = new Date().toISOString().split('T')[0]
 
 const DEFAULT_ROUTE_FORM: RouteFormData = {
     route_name: '', record_date: today,
     revenue: '', passenger_count: '', energy_cost: '', mileage: '',
-}
-
-const DEFAULT_GLOBAL_METRICS: GlobalMetricsFormData = {
-    quarterlyTarget: '20000000',
-    todayRevenue: '',
-    todayPassengers: '',
-    boxOfficeRevenue: '',
-    boxOfficePassengers: '',
-    todayDispatch: '',
-}
-
-const isJsonObject = (value: unknown): value is JsonObject => (
-    typeof value === 'object' && value !== null && !Array.isArray(value)
-)
-
-function loadGlobalMetrics(dateKey: string): GlobalMetricsFormData {
-    const stored = localStorage.getItem(`daily_summary_${dateKey}`)
-    if (!stored) return DEFAULT_GLOBAL_METRICS
-
-    try {
-        const parsed: unknown = JSON.parse(stored)
-        if (isJsonObject(parsed)) {
-            return {
-                quarterlyTarget: String(parsed.quarterlyTarget ?? DEFAULT_GLOBAL_METRICS.quarterlyTarget),
-                todayRevenue: String(parsed.todayRevenue ?? DEFAULT_GLOBAL_METRICS.todayRevenue),
-                todayPassengers: String(parsed.todayPassengers ?? DEFAULT_GLOBAL_METRICS.todayPassengers),
-                boxOfficeRevenue: String(parsed.boxOfficeRevenue ?? DEFAULT_GLOBAL_METRICS.boxOfficeRevenue),
-                boxOfficePassengers: String(parsed.boxOfficePassengers ?? DEFAULT_GLOBAL_METRICS.boxOfficePassengers),
-                todayDispatch: String(parsed.todayDispatch ?? DEFAULT_GLOBAL_METRICS.todayDispatch),
-            }
-        }
-    } catch (error) {
-        console.error('Failed to parse daily summary', error)
-    }
-
-    return DEFAULT_GLOBAL_METRICS
 }
 
 // ── 通用输入组件 ──
@@ -122,136 +77,30 @@ export default function AdminPage() {
     const [routeForm, setRouteForm] = useState<RouteFormData>(DEFAULT_ROUTE_FORM)
     const [routeToast, setRouteToast] = useState<ToastState>('idle')
     const [routeErr, setRouteErr] = useState('')
-    const [availableRoutes, setAvailableRoutes] = useState<string[]>([])
     const [newRouteName, setNewRouteName] = useState('')
-    // ── 自定义指标 ──
     const [customMetrics, setCustomMetrics] = useState<{ name: string; value: string }[]>([])
-    // ── 回显状态 ──
-    const [isExistingRecord, setIsExistingRecord] = useState(false)
-    const [isEchoLoading, setIsEchoLoading] = useState(false)
 
-    // ── 全局核心指标状态 ──
-    const [globalDate, setGlobalDate] = useState(today)
-    const globalStorageKey = `daily_summary_${globalDate}`
-    const [globalMetrics, setGlobalMetrics] = useState<GlobalMetricsFormData>(() => loadGlobalMetrics(today))
-    const [globalToast, setGlobalToast] = useState<'idle' | 'loading' | 'success'>('idle')
+    const { availableRoutes, setAvailableRoutes } = useAvailableRoutes(setRouteForm)
+    const { isExistingRecord, isEchoLoading } = useAdminRouteEcho({
+        routeForm,
+        newRouteName,
+        setRouteForm,
+        setCustomMetrics,
+    })
+    const {
+        globalDate,
+        globalMetrics,
+        globalToast,
+        handleGlobalChange,
+        handleGlobalDateChange,
+        saveGlobalMetrics,
+        resetGlobalMetrics,
+    } = useGlobalMetrics()
 
-    // 页面加载时自动从 LocalStorage 回显
-    useEffect(() => {
-        const nextMetrics = loadGlobalMetrics(globalDate)
-        void Promise.resolve().then(() => setGlobalMetrics(nextMetrics))
-    }, [globalDate])
-
-    const handleGlobalChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const { name, value } = e.target
-        setGlobalMetrics(prev => ({ ...prev, [name]: value }))
-    }
-
-    const handleGlobalDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const nextDate = e.target.value || today
-        setGlobalDate(nextDate)
-        setGlobalMetrics(loadGlobalMetrics(nextDate))
-    }
-
-    const saveGlobalMetrics = () => {
-        setGlobalToast('loading')
-        localStorage.setItem(globalStorageKey, JSON.stringify(globalMetrics))
-        setTimeout(() => {
-            setGlobalToast('success')
-            setTimeout(() => setGlobalToast('idle'), 2000)
-        }, 500)
-    }
-
-    const resetGlobalMetrics = () => {
-        if (!window.confirm(`确定要清空 ${globalDate} 的全局核心指标吗？`)) return;
-        setGlobalMetrics(DEFAULT_GLOBAL_METRICS)
-        localStorage.removeItem(globalStorageKey)
-    }
-
-    // 加载已有线路列表
-    useEffect(() => {
-        const fetchRoutes = async () => {
-            const { data } = await supabase.from('route_daily_metrics').select('route_name')
-            if (data) {
-                const unique = [...new Set((data as Pick<RouteDailyMetricRow, 'route_name'>[]).map(r => r.route_name))]
-                setAvailableRoutes(unique)
-                if (unique.length > 0) {
-                    setRouteForm(prev => prev.route_name ? prev : { ...prev, route_name: unique[0] })
-                }
-            }
-        }
-        fetchRoutes()
-    }, [])
-
-    // ── 核心：选择线路+日期后自动回显已有数据 / 智能模板 ──
-    useEffect(() => {
-        const effectiveRoute = newRouteName.trim() || routeForm.route_name
-        if (!effectiveRoute || !routeForm.record_date) return
-
-        const echoFill = async () => {
-            setIsEchoLoading(true)
-
-            // 1️⃣ 尝试加载当天的记录
-            const { data: exact } = await supabase
-                .from('route_daily_metrics')
-                .select('*')
-                .eq('route_name', effectiveRoute)
-                .eq('record_date', routeForm.record_date)
-                .maybeSingle()
-
-            const exactRow = exact as RouteDailyMetricRow | null
-            if (exactRow) {
-                // ✅ 找到已有记录 → 回填所有字段
-                setRouteForm(prev => ({
-                    ...prev,
-                    revenue: String(exactRow.revenue ?? ''),
-                    passenger_count: String(exactRow.passenger_count ?? ''),
-                    energy_cost: String(exactRow.energy_cost ?? ''),
-                    mileage: String(exactRow.mileage ?? ''),
-                }))
-                // 回填自定义指标
-                const cm = exactRow.custom_metrics
-                if (isJsonObject(cm) && Object.keys(cm).length > 0) {
-                    setCustomMetrics(Object.entries(cm).map(([name, value]) => ({ name, value: String(value) })))
-                } else {
-                    setCustomMetrics([])
-                }
-                setIsExistingRecord(true)
-            } else {
-                // ❌ 当天无数据 → 清空数值，但智能加载模板
-                setRouteForm(prev => ({
-                    ...prev,
-                    revenue: '', passenger_count: '', energy_cost: '', mileage: '',
-                }))
-                setIsExistingRecord(false)
-
-                // 2️⃣ 智能模板：从该线路最近一次的记录中提取自定义指标名称
-                const { data: latest } = await supabase
-                    .from('route_daily_metrics')
-                    .select('custom_metrics')
-                    .eq('route_name', effectiveRoute)
-                    .order('record_date', { ascending: false })
-                    .limit(1)
-                    .maybeSingle()
-
-                const latestCm = (latest as Pick<RouteDailyMetricRow, 'custom_metrics'> | null)?.custom_metrics
-                if (isJsonObject(latestCm) && Object.keys(latestCm).length > 0) {
-                    // 只复用指标名称，数值留空
-                    setCustomMetrics(Object.keys(latestCm).map(name => ({ name, value: '' })))
-                } else {
-                    setCustomMetrics([])
-                }
-            }
-            setIsEchoLoading(false)
-        }
-
-        echoFill()
-    }, [routeForm.route_name, routeForm.record_date, newRouteName])
-
-    // ── 分公司提交 ──
     const handleBranchSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
-        setBranchToast('loading'); setBranchErr('')
+        setBranchToast('loading')
+        setBranchErr('')
         const payload = {
             branch_name: branchForm.branch_name,
             daily_revenue: Number(branchForm.daily_revenue) || 0,
@@ -267,7 +116,6 @@ export default function AdminPage() {
         else { setBranchToast('success'); setTimeout(() => setBranchToast('idle'), 3000) }
     }
 
-    // ── 线路提交（upsert） ──
     const handleRouteSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
         const routeName = newRouteName.trim() || routeForm.route_name
@@ -295,7 +143,6 @@ export default function AdminPage() {
         if (error) { setRouteErr(error.message); setRouteToast('error') }
         else {
             setRouteToast('success')
-            // 新线路加入列表
             if (!availableRoutes.includes(routeName)) {
                 setAvailableRoutes(prev => [...prev, routeName])
             }
@@ -548,3 +395,7 @@ export default function AdminPage() {
         </div>
     )
 }
+
+
+
+

@@ -1,4 +1,5 @@
-import { AnimatePresence, motion } from 'framer-motion';
+﻿import { AnimatePresence, motion } from 'framer-motion';
+import { useMemo, useState } from 'react';
 import { AlertTriangle, FileSpreadsheet, Trash2, Upload, X } from 'lucide-react';
 import { ROUTE_DEFS, type ParsedImportRow } from '../../utils/excelParser';
 import type { ImportHistoryItem } from '../../types/domain';
@@ -25,6 +26,39 @@ type ExcelImporterViewProps = {
     onDeleteDate: (dateStr: string) => void;
 };
 
+const PAGE_SIZE = 50;
+
+type PaginationControlsProps = {
+    page: number;
+    totalPages: number;
+    onPageChange: (page: number) => void;
+};
+
+function PaginationControls({ page, totalPages, onPageChange }: PaginationControlsProps) {
+    if (totalPages <= 1) return null;
+
+    return (
+        <div className="mt-3 flex items-center justify-end gap-2 text-xs text-gray-400">
+            <div className="flex items-center gap-2">
+                <button
+                    onClick={() => onPageChange(page - 1)}
+                    disabled={page <= 1}
+                    className="px-3 py-1.5 rounded-lg bg-white/5 text-gray-300 hover:text-white hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-white/5 disabled:hover:text-gray-300 transition-all cursor-pointer"
+                >
+                    &lt;
+                </button>
+                <span>{page} / {totalPages}</span>
+                <button
+                    onClick={() => onPageChange(page + 1)}
+                    disabled={page >= totalPages}
+                    className="px-3 py-1.5 rounded-lg bg-white/5 text-gray-300 hover:text-white hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-white/5 disabled:hover:text-gray-300 transition-all cursor-pointer"
+                >
+                    &gt;
+                </button>
+            </div>
+        </div>
+    );
+}
 export function ExcelImporterView(props: ExcelImporterViewProps) {
     const {
         isDragging,
@@ -47,6 +81,25 @@ export function ExcelImporterView(props: ExcelImporterViewProps) {
         onConfirmClearAll,
         onDeleteDate,
     } = props;
+
+    const [previewPage, setPreviewPage] = useState(1);
+    const [historyPage, setHistoryPage] = useState(1);
+
+    const previewTotalPages = Math.max(1, Math.ceil((parsed?.length ?? 0) / PAGE_SIZE));
+    const historyTotalPages = Math.max(1, Math.ceil(importHistory.length / PAGE_SIZE));
+    const previewCurrentPage = Math.min(previewPage, previewTotalPages);
+    const historyCurrentPage = Math.min(historyPage, historyTotalPages);
+
+    const previewRows = useMemo(() => {
+        if (!parsed) return [];
+        const start = (previewCurrentPage - 1) * PAGE_SIZE;
+        return parsed.slice(start, start + PAGE_SIZE);
+    }, [parsed, previewCurrentPage]);
+
+    const historyRows = useMemo(() => {
+        const start = (historyCurrentPage - 1) * PAGE_SIZE;
+        return importHistory.slice(start, start + PAGE_SIZE);
+    }, [importHistory, historyCurrentPage]);
 
     return (
         <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6 mb-6">
@@ -91,7 +144,7 @@ export function ExcelImporterView(props: ExcelImporterViewProps) {
                                 </tr>
                             </thead>
                             <tbody>
-                                {parsed.map((row, idx) => (
+                                {previewRows.map((row, idx) => (
                                     <tr key={`${row.date}-${idx}`} className="border-t border-white/[0.03]">
                                         <td className="p-2.5 text-gray-300 whitespace-nowrap">{row.dateLabel}</td>
                                         {row.routes.map(route => <><td key={`${route.routeKey}_p`} className={`p-2.5 text-right font-mono whitespace-nowrap ${route.hasAnomaly ? 'text-amber-400' : 'text-gray-400'} ${route.passengers <= 0 ? 'text-gray-700' : ''}`}>{Math.round(route.passengers)}</td><td key={`${route.routeKey}_r`} className={`p-2.5 text-right font-mono whitespace-nowrap ${route.hasAnomaly ? 'text-amber-400 bg-amber-500/5' : 'text-gray-200'} ${route.revenue <= 0 ? 'text-gray-700' : ''}`}>{route.revenue.toLocaleString()}</td></>)}
@@ -101,6 +154,12 @@ export function ExcelImporterView(props: ExcelImporterViewProps) {
                             </tbody>
                         </table>
                     </div>
+
+                    <PaginationControls
+                        page={previewCurrentPage}
+                        totalPages={previewTotalPages}
+                        onPageChange={setPreviewPage}
+                    />
 
                     <div className="mb-4 flex items-start gap-2 bg-blue-500/10 border border-blue-500/20 text-blue-300 px-4 py-3 rounded-xl text-xs">
                         <span className="text-base leading-none">💕</span>
@@ -127,7 +186,7 @@ export function ExcelImporterView(props: ExcelImporterViewProps) {
                         <table className="w-full text-xs">
                             <thead className="sticky top-0 z-10"><tr className="bg-[#0b1021] text-gray-400"><th className="text-left p-2.5">日期</th><th className="text-right p-2.5">总营收</th><th className="text-right p-2.5">总人数</th><th className="text-right p-2.5">导入时间</th><th className="text-right p-2.5">操作</th></tr></thead>
                             <tbody>
-                                {importHistory.map((h, i) => (
+                                {historyRows.map((h, i) => (
                                     <tr key={i} className="border-t border-white/5 hover:bg-white/[0.02]">
                                         <td className="p-2.5 text-gray-300">{h.dateStr}</td>
                                         <td className="p-2.5 text-right font-mono text-yellow-300">￥{h.totalRevenue.toLocaleString()}</td>
@@ -139,6 +198,12 @@ export function ExcelImporterView(props: ExcelImporterViewProps) {
                             </tbody>
                         </table>
                     </div>
+
+                    <PaginationControls
+                        page={historyCurrentPage}
+                        totalPages={historyTotalPages}
+                        onPageChange={setHistoryPage}
+                    />
                 </div>
             )}
 
@@ -159,3 +224,5 @@ export function ExcelImporterView(props: ExcelImporterViewProps) {
         </motion.div>
     );
 }
+
+

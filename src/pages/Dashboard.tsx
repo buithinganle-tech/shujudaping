@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState } from 'react';
+﻿import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Lock, Unlock, Plus } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import AddWidgetModal from '../components/AddWidgetModal';
@@ -7,10 +7,12 @@ import Ticker from '../components/Dashboard/Ticker';
 import RouteCard from '../components/Dashboard/RouteCard';
 import Timeline from '../components/Dashboard/Timeline';
 import Sidebar from '../components/Dashboard/Sidebar';
-import ExpandedChart from '../components/Dashboard/ExpandedChart';
+import RouteFallback from '../components/RouteFallback';
 import { buildRoutesFromConfig } from '../builders/dashboardData';
 import { getYesterdayStr } from '../utils/date';
 import type { RouteData, RouteKey } from '../types/domain';
+
+const ExpandedChart = lazy(() => import('../components/Dashboard/ExpandedChart'));
 
 export default function Dashboard() {
     const [isAdminMode, setIsAdminMode] = useState(false);
@@ -126,10 +128,12 @@ export default function Dashboard() {
 
             <AnimatePresence>
                 {expandedDays !== null && (
-                    <ExpandedChart
-                        days={expandedDays}
-                        onClose={() => setExpandedDays(null)}
-                    />
+                    <Suspense fallback={<RouteFallback label="Loading chart..." variant="overlay" />}>
+                        <ExpandedChart
+                            days={expandedDays}
+                            onClose={() => setExpandedDays(null)}
+                        />
+                    </Suspense>
                 )}
             </AnimatePresence>
         </div>

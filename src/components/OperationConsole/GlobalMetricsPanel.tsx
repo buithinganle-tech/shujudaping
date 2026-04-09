@@ -1,35 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { CalendarDays, CheckCircle, Save } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { DAILY_SUMMARY_PREFIX, loadMetricsFields } from '../../storage/dailySummaryStorage';
 import { toDateStr } from '../../utils/date';
 
-export function GlobalMetricsPanel() {
-    const getYesterday = () => {
-        const d = new Date();
-        d.setDate(d.getDate() - 1);
-        return toDateStr(d);
-    };
-    const [metricsDate, setMetricsDate] = useState(getYesterday);
-    const storageKey = `${DAILY_SUMMARY_PREFIX}${metricsDate}`;
-    const [fields, setFields] = useState({
-        quarterlyTarget: '400',
-        boxOfficeRevenue: '',
-        boxOfficePassengers: '',
-        todayDispatch: '',
-    });
-    const [saveState, setSaveState] = useState<'idle' | 'saved'>('idle');
+function getYesterday() {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return toDateStr(d);
+}
 
-    /* eslint-disable react-hooks/set-state-in-effect */
-    useEffect(() => {
-        setFields(loadMetricsFields(storageKey));
-        setSaveState('idle');
-    }, [storageKey]);
-    /* eslint-enable react-hooks/set-state-in-effect */
+export function GlobalMetricsPanel() {
+    const initialDate = getYesterday();
+    const [metricsDate, setMetricsDate] = useState(initialDate);
+    const [fields, setFields] = useState(() => loadMetricsFields(`${DAILY_SUMMARY_PREFIX}${initialDate}`));
+    const storageKey = `${DAILY_SUMMARY_PREFIX}${metricsDate}`;
+    const [saveState, setSaveState] = useState<'idle' | 'saved'>('idle');
 
     const handleChange = (key: keyof typeof fields) => (e: React.ChangeEvent<HTMLInputElement>) => {
         setFields(prev => ({ ...prev, [key]: e.target.value }));
         if (saveState === 'saved') setSaveState('idle');
+    };
+
+    const handleDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const nextDate = e.target.value;
+        setMetricsDate(nextDate);
+        setFields(loadMetricsFields(`${DAILY_SUMMARY_PREFIX}${nextDate}`));
+        setSaveState('idle');
     };
 
     const handleSave = () => {
@@ -76,7 +73,7 @@ export function GlobalMetricsPanel() {
                     <input
                         type="date"
                         value={metricsDate}
-                        onChange={(e) => setMetricsDate(e.target.value)}
+                        onChange={handleDateChange}
                         className="bg-white/[0.04] border border-white/10 rounded-xl px-3 py-1.5 text-xs text-gray-300 focus:outline-none focus:border-cyan-500/50 [color-scheme:dark]"
                     />
                 </div>

@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, CalendarDays, FileSpreadsheet } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
-import { ExcelImporter } from '../components/OperationConsole/ExcelImporter';
+import RouteFallback from '../components/RouteFallback';
 import { GlobalMetricsPanel } from '../components/OperationConsole/GlobalMetricsPanel';
 import { LivePanel } from '../components/OperationConsole/LivePanel';
 import { OperationFormPanel } from '../components/OperationConsole/OperationFormPanel';
 import { RouteThumb } from '../components/OperationConsole/RouteThumb';
 import { useOperationForm } from '../hooks/useOperationForm';
 import type { RouteKey } from '../types/domain';
+
+const ExcelImporter = lazy(() => import('../components/OperationConsole/ExcelImporter').then((module) => ({ default: module.ExcelImporter })));
 
 export default function OperationConsole() {
     const navigate = useNavigate();
@@ -86,7 +88,9 @@ export default function OperationConsole() {
 
                 <AnimatePresence>
                     {showImporter && (
-                        <ExcelImporter onImportDone={refreshHistory} />
+                        <Suspense fallback={<RouteFallback label="Loading importer..." variant="panel" />}>
+                            <ExcelImporter onImportDone={refreshHistory} />
+                        </Suspense>
                     )}
                 </AnimatePresence>
 
@@ -141,3 +145,4 @@ export default function OperationConsole() {
         </div>
     );
 }
+

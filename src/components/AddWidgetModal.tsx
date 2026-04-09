@@ -64,27 +64,34 @@ export default function AddWidgetModal({ isOpen, onClose, nextOrder }: Props) {
     // 加载可用线路 和 自定义指标 keys
     useEffect(() => {
         if (!isOpen) return;
+        let cancelled = false;
+
         const fetchRoutes = async () => {
             const { data } = await supabase
                 .from('route_daily_metrics')
                 .select('route_name, custom_metrics')
-            if (data) {
-                const rows = data as RouteMetricPreviewRow[];
-                const uniqueRoutes = [...new Set(rows.map(r => r.route_name))];
-                setAvailableRoutes(uniqueRoutes);
+            if (cancelled || !data) return;
 
-                // 从数据中发现所有自定义指标 key
-                const customKeys = new Set<string>();
-                for (const row of rows) {
-                    const cm = row.custom_metrics;
-                    if (isJsonObject(cm)) {
-                        Object.keys(cm).forEach(k => customKeys.add(k));
-                    }
+            const rows = data as RouteMetricPreviewRow[];
+            const uniqueRoutes = [...new Set(rows.map(r => r.route_name))];
+            setAvailableRoutes(uniqueRoutes);
+
+            // 从数据中发现所有自定义指标 key
+            const customKeys = new Set<string>();
+            for (const row of rows) {
+                const cm = row.custom_metrics;
+                if (isJsonObject(cm)) {
+                    Object.keys(cm).forEach(k => customKeys.add(k));
                 }
-                setDiscoveredCustomKeys([...customKeys]);
             }
+            setDiscoveredCustomKeys([...customKeys]);
         };
-        fetchRoutes();
+
+        void fetchRoutes();
+
+        return () => {
+            cancelled = true;
+        };
     }, [isOpen]);
 
     if (!isOpen) return null;

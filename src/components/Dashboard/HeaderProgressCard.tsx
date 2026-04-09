@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
 
 type Props = {
@@ -6,37 +7,39 @@ type Props = {
     remainingWan: string;
 };
 
-export default function HeaderProgressCard({ progressPercent, ytdRevenue, remainingWan }: Props) {
+const HeaderProgressCard = memo(function HeaderProgressCard({ progressPercent, ytdRevenue, remainingWan }: Props) {
+    const option = useMemo(() => ({
+        tooltip: { show: false },
+        series: [{
+            type: 'pie',
+            radius: ['70%', '90%'],
+            center: ['50%', '50%'],
+            avoidLabelOverlap: false,
+            z: 10,
+            label: {
+                show: true,
+                position: 'center',
+                formatter: () => `${progressPercent}%`,
+                fontSize: 28,
+                fontWeight: 'bold',
+                color: '#38bdf8',
+                textShadowColor: 'rgba(56, 189, 248, 0.5)',
+                textShadowBlur: 10,
+            },
+            data: [
+                { value: progressPercent, name: '已完成', itemStyle: { color: 'rgba(56, 189, 248, 0.01)' } },
+                { value: 100 - progressPercent, name: '剩余', itemStyle: { color: 'rgba(30, 41, 59, 0.8)' } },
+            ],
+            animation: true,
+            animationDuration: 1500,
+        }],
+    }), [progressPercent]);
+
     return (
         <div className="group bg-white/5 backdrop-blur-2xl border border-white/10 rounded-xl p-3 flex flex-row items-center gap-3 shadow-lg shadow-black/20 relative overflow-hidden hover:border-cyan-400/40 hover:shadow-[0_0_30px_rgba(56,189,248,0.2)] hover:-translate-y-0.5 transition-all duration-300">
             <div className="absolute inset-0 rounded-xl animate-pulse bg-gradient-to-r from-cyan-500/5 via-cyan-400/10 to-cyan-500/5 opacity-0 group-hover:opacity-100 transition-opacity"></div>
             <div className="w-14 h-14 shrink-0 relative">
-                <ReactECharts option={{
-                    tooltip: { show: false },
-                    series: [{
-                        type: 'pie',
-                        radius: ['70%', '90%'],
-                        center: ['50%', '50%'],
-                        avoidLabelOverlap: false,
-                        z: 10,
-                        label: {
-                            show: true,
-                            position: 'center',
-                            formatter: () => `${progressPercent}%`,
-                            fontSize: 28,
-                            fontWeight: 'bold',
-                            color: '#38bdf8',
-                            textShadowColor: 'rgba(56, 189, 248, 0.5)',
-                            textShadowBlur: 10,
-                        },
-                        data: [
-                            { value: progressPercent, name: '已完成', itemStyle: { color: 'rgba(56, 189, 248, 0.01)' } },
-                            { value: 100 - progressPercent, name: '剩余', itemStyle: { color: 'rgba(30, 41, 59, 0.8)' } },
-                        ],
-                        animation: true,
-                        animationDuration: 1500,
-                    }],
-                }} style={{ height: '56px', width: '56px' }} />
+                <ReactECharts option={option} style={{ height: '56px', width: '56px' }} />
                 <div className="absolute inset-0 rounded-full bg-gradient-to-r from-cyan-500/20 via-cyan-400/30 to-cyan-500/20 animate-pulse opacity-50"></div>
             </div>
             <div className="flex-1 min-w-0">
@@ -52,4 +55,6 @@ export default function HeaderProgressCard({ progressPercent, ytdRevenue, remain
             </div>
         </div>
     );
-}
+});
+
+export default HeaderProgressCard;

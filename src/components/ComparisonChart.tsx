@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react'
 import ReactECharts from 'echarts-for-react'
 import type { RouteMetricRow } from '../hooks/useWidgetData'
 import type { MetricConfig } from '../types/supabase'
@@ -45,84 +46,99 @@ const COLORS = {
     compare: ['rgba(14,165,233,0.35)', 'rgba(139,92,246,0.35)', 'rgba(245,158,11,0.35)', 'rgba(16,185,129,0.35)'],
 }
 
-export default function ComparisonChart({ primary, compare, metrics, title }: Props) {
-    if (!metrics || metrics.length === 0) {
-        return <div className="text-slate-500 text-sm text-center py-8">请在配置中选择至少一个指标</div>
+function buildRouteMap(rows: RouteMetricRow[]): Map<string, Map<string, RouteMetricRow>> {
+    const routeMap = new Map<string, Map<string, RouteMetricRow>>()
+
+    for (const row of rows) {
+        const dateMap = routeMap.get(row.route_name) ?? new Map<string, RouteMetricRow>()
+        dateMap.set(row.record_date, row)
+        routeMap.set(row.route_name, dateMap)
     }
 
-    // 收集所有日期作为 X 轴
-    const allDates = [...new Set([
-        ...primary.map(r => r.record_date),
-        ...compare.map(r => r.record_date),
-    ])].sort()
+    return routeMap
+}
 
-    // 收集所有涉及的线路
-    const primaryRoutes = [...new Set(primary.map(r => r.route_name))]
-    const compareRoutes = [...new Set(compare.map(r => r.route_name))]
+const ComparisonChart = memo(function ComparisonChart({ primary, compare, metrics, title }: Props) {
+    const hasMetrics = metrics && metrics.length > 0
 
-    // 为每个指标 × 每条线路生成一条 Series
-    const series: EChartsSeriesItem[] = []
+    const allDates = useMemo(() => {
+        return [...new Set([
+            ...primary.map(r => r.record_date),
+            ...compare.map(r => r.record_date),
+        ])].sort()
+    }, [primary, compare])
 
-    metrics.forEach((metric, mi) => {
-        const metricKey = metric.key as keyof RouteMetricRow
+    const primaryRoutes = useMemo(() => [...new Set(primary.map(r => r.route_name))], [primary])
+    const compareRoutes = useMemo(() => [...new Set(compare.map(r => r.route_name))], [compare])
+    const primaryRouteMap = useMemo(() => buildRouteMap(primary), [primary])
+    const compareRouteMap = useMemo(() => buildRouteMap(compare), [compare])
 
-        // 主数据线路
-        primaryRoutes.forEach((route, ri) => {
-            const routeData = primary.filter(r => r.route_name === route)
-            series.push({
-                name: `${metric.label || METRIC_LABELS[metric.key] || metric.key} (${route})`,
-                type: 'line',
-                smooth: true,
-                symbol: 'circle',
-                symbolSize: 6,
-                lineStyle: { width: 2.5, color: COLORS.primary[(mi + ri) % COLORS.primary.length] },
-                itemStyle: {
-                    color: COLORS.primary[(mi + ri) % COLORS.primary.length],
-                    borderColor: '#0f1d35',
-                    borderWidth: 2,
-                },
-                areaStyle: {
-                    color: {
-                        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-                        colorStops: [
-                            { offset: 0, color: COLORS.primary[(mi + ri) % COLORS.primary.length].replace(')', ',0.25)').replace('rgb', 'rgba') },
-                            { offset: 1, color: 'rgba(0,0,0,0)' },
-                        ],
+    const series: EChartsSeriesItem[] = useMemo(() => {
+        if (!hasMetrics) return []
+
+        const nextSeries: EChartsSeriesItem[] = []
+
+        metrics.forEach((metric, mi) => {
+            const metricKey = metric.key as keyof RouteMetricRow
+
+            primaryRoutes.forEach((route, ri) => {
+                const routeRows = primaryRouteMap.get(route)
+                nextSeries.push({
+                    name: `${metric.label || METRIC_LABELS[metric.key] || metric.key} (${route})`,
+                    type: 'line',
+                    smooth: true,
+                    symbol: 'circle',
+                    symbolSize: 6,
+                    lineStyle: { width: 2.5, color: COLORS.primary[(mi + ri) % COLORS.primary.length] },
+                    itemStyle: {
+                        color: COLORS.primary[(mi + ri) % COLORS.primary.length],
+                        borderColor: '#0f1d35',
+                        borderWidth: 2,
                     },
-                },
-                data: allDates.map(date => {
-                    const row = routeData.find(r => r.record_date === date)
-                    return row ? Number(row[metricKey]) : null
-                }),
+                    areaStyle: {
+                        color: {
+                            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+                            colorStops: [
+                                { offset: 0, color: COLORS.primary[(mi + ri) % COLORS.primary.length].replace(')', ',0.25)').replace('rgb', 'rgba') },
+                                { offset: 1, color: 'rgba(0,0,0,0)' },
+                            ],
+                        },
+                    },
+                    data: allDates.map(date => {
+                        const row = routeRows?.get(date)
+                        return row ? Number(row[metricKey]) : null
+                    }),
+                })
+            })
+
+            compareRoutes.forEach((route, ri) => {
+                const routeRows = compareRouteMap.get(route)
+                nextSeries.push({
+                    name: `${metric.label || METRIC_LABELS[metric.key] || metric.key} (${route} 对比)`,
+                    type: 'line',
+                    smooth: true,
+                    symbol: 'diamond',
+                    symbolSize: 5,
+                    lineStyle: {
+                        width: 2,
+                        type: 'dashed',
+                        color: COLORS.compare[(mi + ri) % COLORS.compare.length],
+                    },
+                    itemStyle: {
+                        color: COLORS.compare[(mi + ri) % COLORS.compare.length],
+                    },
+                    data: allDates.map(date => {
+                        const row = routeRows?.get(date)
+                        return row ? Number(row[metricKey]) : null
+                    }),
+                })
             })
         })
 
-        // 对比线路（虚线）
-        compareRoutes.forEach((route, ri) => {
-            const routeData = compare.filter(r => r.route_name === route)
-            series.push({
-                name: `${metric.label || METRIC_LABELS[metric.key] || metric.key} (${route} 对比)`,
-                type: 'line',
-                smooth: true,
-                symbol: 'diamond',
-                symbolSize: 5,
-                lineStyle: {
-                    width: 2,
-                    type: 'dashed',
-                    color: COLORS.compare[(mi + ri) % COLORS.compare.length],
-                },
-                itemStyle: {
-                    color: COLORS.compare[(mi + ri) % COLORS.compare.length],
-                },
-                data: allDates.map(date => {
-                    const row = routeData.find(r => r.record_date === date)
-                    return row ? Number(row[metricKey]) : null
-                }),
-            })
-        })
-    })
+        return nextSeries
+    }, [hasMetrics, metrics, allDates, primaryRoutes, compareRoutes, primaryRouteMap, compareRouteMap])
 
-    const option = {
+    const option = useMemo(() => ({
         backgroundColor: 'transparent',
         tooltip: {
             trigger: 'axis',
@@ -150,7 +166,13 @@ export default function ComparisonChart({ primary, compare, metrics, title }: Pr
             splitLine: { lineStyle: { color: 'rgba(56,189,248,0.06)' } },
         },
         series,
+    }), [series, allDates, title])
+
+    if (!hasMetrics) {
+        return <div className="text-slate-500 text-sm text-center py-8">请在配置中选择至少一个指标</div>
     }
 
     return <ReactECharts option={option} style={{ height: '100%', width: '100%' }} />
-}
+})
+
+export default ComparisonChart

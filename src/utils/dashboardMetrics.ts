@@ -1,29 +1,3 @@
-﻿export type EChartsCallbackParam = {
-    name: string;
-    value: number;
-    seriesName: string;
-    color: string | { colorStops: Array<{ color: string }> };
-    axisValue?: string;
-};
-
-export type EChartsTooltipParams = EChartsCallbackParam | EChartsCallbackParam[];
-
-export type EChartsSeriesItem = {
-    name: string;
-    data: number[];
-    type: 'line' | 'bar';
-    smooth?: boolean;
-    symbol?: string;
-    symbolSize?: number;
-    barWidth?: string;
-    barMaxWidth?: number;
-    itemStyle?: { color: string; borderRadius?: number[]; opacity?: number };
-    lineStyle?: { width?: number };
-    emphasis?: { itemStyle?: { shadowBlur?: number; shadowColor?: string }; focus?: string };
-    areaStyle?: { color: unknown };
-    markLine?: unknown;
-};
-
 export type SummaryMetrics = {
     quarterlyTarget: number;
     todayRevenue: number;
@@ -46,14 +20,6 @@ export function calculateDiff(todaySum: number, yesterdaySum: number): { diff: n
     const diff = todaySum - yesterdaySum;
     const percent = yesterdaySum > 0 ? (diff / yesterdaySum) * 100 : 0;
     return { diff, percent, isUp: diff >= 0 };
-}
-
-export function toTooltipArray(params: EChartsTooltipParams): EChartsCallbackParam[] {
-    return Array.isArray(params) ? params : [params];
-}
-
-export function getTooltipColor(param: EChartsCallbackParam): string {
-    return typeof param.color === 'string' ? param.color : param.color.colorStops[0]?.color ?? '#ffffff';
 }
 
 export function readSummaryMetrics(dateStr: string, _revision = 0): SummaryMetrics {

@@ -1,5 +1,5 @@
 import { hexToRgba } from '../../utils/color';
-import { getTooltipColor, toTooltipArray } from './shared';
+import { getTooltipColor, toTooltipArray } from '../../utils/echarts';
 import type { HeaderModalData, HeaderModalKey } from './chartTypes';
 import type { EChartsTooltipParams } from './chartTypes';
 

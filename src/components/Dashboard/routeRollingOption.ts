@@ -1,4 +1,4 @@
-import { getTooltipColor, toTooltipArray } from './shared';
+import { getTooltipColor, toTooltipArray } from '../../utils/echarts';
 import type { EChartsTooltipParams } from './chartTypes';
 import type { RouteKey } from '../../types/domain';
 

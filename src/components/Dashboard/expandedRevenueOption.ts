@@ -1,6 +1,6 @@
 import { BUS_LINE_CONFIG, ROUTE_COLORS } from '../../config/dashboard';
 import { hexToRgba } from '../../utils/color';
-import { getTooltipColor, toTooltipArray } from './shared';
+import { getTooltipColor, toTooltipArray } from '../../utils/echarts';
 import type { EChartsTooltipParams } from './chartTypes';
 
 export function buildExpandedRevenueOption(labels: string[], revenueData: Record<string, number[]>) {
