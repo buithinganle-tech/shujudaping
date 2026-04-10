@@ -94,6 +94,10 @@ VITE_SUPABASE_KEY=your_supabase_anon_key
 - LocalStorage 与 Supabase 双数据模型
 - Excel 日期解析与列映射
 - Dashboard / OperationConsole / AdminPage 的跨模块联动
+- Monthly Heatmap builder 统一复用 `getRouteEnergyMetrics`，UI 只消费 heatmap cells，不直接读取 `operation_console_records`
+- RouteDetailModal 支持历史月份切换，默认从昨日所在月起步，未来月份禁用
+- Monthly Heatmap 默认格子展示日期、实载率与紧凑营收，金额统一走 `Intl.NumberFormat`
+- Monthly Heatmap Tooltip 使用更宽的高层级毛玻璃浮层，避免文字重叠与 grid 遮挡
 - ECharts 配置、懒加载边界和图表包体积
 
 协作规则摘要：
@@ -103,6 +107,8 @@ VITE_SUPABASE_KEY=your_supabase_anon_key
 - Derived State 只能有一个真理源，页面与组件不能各算一份
 - 任务完成后必须同步文档口径，至少检查 `AGENT.md`、`CLAUDE.md` 与 `docs/EngineeringWorkflow.md`
 - `src/config/monthlyEnergy.ts` 是月度能耗基准的过渡期硬编码入口；第一批仅接入花石、湘乡的 2026-03 封账数据，其他线路缺基准时应显示 `--`
+- 能耗基准匹配已升级为“优先级基准匹配”：先查目标月封账值，再降级到上月估算，两者都无才返回 `--`
+- Dashboard 卡片与 Monthly Heatmap Tooltip 都必须只消费 `baselineMode`：`actual` 不提示，`estimated` 用 `text-xs text-amber-500/80`，`missing` 用 `text-slate-500`
 
 ## 回归清单
 

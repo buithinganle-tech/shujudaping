@@ -1,21 +1,24 @@
 import { getMonthlyEnergyBaseline } from '../config/monthlyEnergy';
 import type { RouteKey, FuelType, SubmittedRecord } from '../types/domain';
-import type { EnergyMetrics } from '../types/energy';
+import type { BaselineMode, EnergyMetrics } from '../types/energy';
 
 function createEmptyMetrics(
     unit: EnergyMetrics['avgConsumptionUnit'],
+    requestedMonth: string,
     baselineMonth: string | null,
-    hasBaseline = false,
+    baselineMode: BaselineMode,
 ): EnergyMetrics {
     return {
+        requestedMonth,
+        baselineMonth,
+        baselineMode,
         avgConsumptionPerTrip: null,
         avgConsumptionUnit: unit,
         estimatedDailyConsumption: null,
         estimatedDailyCost: null,
         costPerPassenger: null,
         optimalCostPerPassenger: null,
-        baselineMonth,
-        hasBaseline,
+        hasBaseline: baselineMode !== 'missing',
     };
 }
 
@@ -42,20 +45,58 @@ function getActualTripLegs(record: SubmittedRecord): number {
     return regularTripLegs + overtimeTripLegs;
 }
 
-export function resolveBaselineMonth(displayDate: string): string {
+function resolveMonthKey(displayDate: string): string {
     const [yearStr, monthStr] = displayDate.split('-');
     const year = Number(yearStr);
     const month = Number(monthStr);
 
-    if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
-        const now = new Date();
-        now.setMonth(now.getMonth() - 1);
-        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    if (Number.isInteger(year) && Number.isInteger(month) && month >= 1 && month <= 12) {
+        return `${year}-${String(month).padStart(2, '0')}`;
     }
 
-    const baselineYear = month === 1 ? year - 1 : year;
-    const baselineMonth = month === 1 ? 12 : month - 1;
-    return `${baselineYear}-${String(baselineMonth).padStart(2, '0')}`;
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function getPreviousMonth(monthKey: string): string {
+    const [yearStr, monthStr] = monthKey.split('-');
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+
+    if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+        return monthKey;
+    }
+
+    const previousYear = month === 1 ? year - 1 : year;
+    const previousMonth = month === 1 ? 12 : month - 1;
+    return `${previousYear}-${String(previousMonth).padStart(2, '0')}`;
+}
+
+function resolveBaselineForMonth(routeKey: RouteKey, requestedMonth: string) {
+    const requestedBaseline = getMonthlyEnergyBaseline(routeKey, requestedMonth);
+    if (requestedBaseline) {
+        return {
+            baseline: requestedBaseline,
+            baselineMonth: requestedMonth,
+            baselineMode: 'actual' as const,
+        };
+    }
+
+    const fallbackMonth = getPreviousMonth(requestedMonth);
+    const fallbackBaseline = getMonthlyEnergyBaseline(routeKey, fallbackMonth);
+    if (fallbackBaseline) {
+        return {
+            baseline: fallbackBaseline,
+            baselineMonth: fallbackMonth,
+            baselineMode: 'estimated' as const,
+        };
+    }
+
+    return {
+        baseline: null,
+        baselineMonth: null,
+        baselineMode: 'missing' as const,
+    };
 }
 
 export function getRouteEnergyMetrics(
@@ -64,48 +105,50 @@ export function getRouteEnergyMetrics(
     displayDate: string,
     submitted?: SubmittedRecord | null,
 ): EnergyMetrics {
-    const baselineMonth = resolveBaselineMonth(displayDate);
+    const requestedMonth = resolveMonthKey(displayDate);
     const unit = getConsumptionUnit(fuelType);
-    const baseline = getMonthlyEnergyBaseline(routeKey, baselineMonth);
+    const { baseline, baselineMonth, baselineMode } = resolveBaselineForMonth(routeKey, requestedMonth);
 
     if (!baseline) {
-        return createEmptyMetrics(unit, baselineMonth, false);
+        return createEmptyMetrics(unit, requestedMonth, baselineMonth, baselineMode);
     }
 
     const baselineConsumptionPerTrip = safeDivide(baseline.monthlyConsumption, baseline.monthlyTripLegs);
     const baselineCostPerTrip = safeDivide(baseline.monthlyCost, baseline.monthlyTripLegs);
 
     if (baselineConsumptionPerTrip === null || baselineCostPerTrip === null) {
-        return createEmptyMetrics(unit, baselineMonth, false);
+        return createEmptyMetrics(unit, requestedMonth, baselineMonth, 'missing');
     }
 
     if (!submitted) {
-        return createEmptyMetrics(unit, baselineMonth, true);
+        return createEmptyMetrics(unit, requestedMonth, baselineMonth, baselineMode);
     }
 
     const actualTripLegs = getActualTripLegs(submitted);
     if (actualTripLegs <= 0) {
-        return createEmptyMetrics(unit, baselineMonth, true);
+        return createEmptyMetrics(unit, requestedMonth, baselineMonth, baselineMode);
     }
 
     const estimatedDailyConsumption = baselineConsumptionPerTrip * actualTripLegs;
     const estimatedDailyCost = baselineCostPerTrip * actualTripLegs;
 
     if (!Number.isFinite(estimatedDailyConsumption) || !Number.isFinite(estimatedDailyCost)) {
-        return createEmptyMetrics(unit, baselineMonth, true);
+        return createEmptyMetrics(unit, requestedMonth, baselineMonth, baselineMode);
     }
 
     const costPerPassenger = safeDivide(estimatedDailyCost, submitted.passengerCount);
     const optimalCostPerPassenger = safeDivide(estimatedDailyCost, submitted.totalCapacity);
 
     return {
+        requestedMonth,
+        baselineMonth,
+        baselineMode,
         avgConsumptionPerTrip: baselineConsumptionPerTrip,
         avgConsumptionUnit: unit,
         estimatedDailyConsumption,
         estimatedDailyCost,
         costPerPassenger,
         optimalCostPerPassenger,
-        baselineMonth,
         hasBaseline: true,
     };
 }

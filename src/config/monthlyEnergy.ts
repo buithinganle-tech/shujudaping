@@ -18,7 +18,7 @@ import type { RouteKey } from '../types/domain';
  * 说明：
  * - 2026-03 的 monthlyTripLegs 当前为基于现有线路配置推算的暂定值。
  * - 花石/湘乡：8台 × 3趟 × 2回 × 31天 = 1488 单程趟次。
- * - 其他线路若缺少真实月度基准，必须保持空数组，让 UI 显示 "--" 和“缺少上月基准”。
+ * - 其他线路若缺少真实月度基准，必须保持空数组，让 UI 显示 "--" 和“缺少当月/上月基准”。
  */
 export const MONTHLY_ENERGY_BASELINES: MonthlyEnergyConfig = {
     huashi: [

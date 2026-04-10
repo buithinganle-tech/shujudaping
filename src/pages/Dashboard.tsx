@@ -5,6 +5,7 @@ import AddWidgetModal from '../components/AddWidgetModal';
 import HeaderCards from '../components/Dashboard/HeaderCards';
 import Ticker from '../components/Dashboard/Ticker';
 import RouteCard from '../components/Dashboard/RouteCard';
+import RouteDetailModal from '../components/Dashboard/RouteDetailModal';
 import Timeline from '../components/Dashboard/Timeline';
 import Sidebar from '../components/Dashboard/Sidebar';
 import RouteFallback from '../components/RouteFallback';
@@ -20,6 +21,8 @@ export default function Dashboard() {
     const [matrixTitle, setMatrixTitle] = useState('自营干线营收矩阵');
     const [routesData, setRoutesData] = useState<RouteData[]>(() => buildRoutesFromConfig(getYesterdayStr()));
     const [expandedDays, setExpandedDays] = useState<number | null>(null);
+    const [selectedRouteKey, setSelectedRouteKey] = useState<RouteKey | null>(null);
+    const [detailMonth] = useState(() => getYesterdayStr().slice(0, 7));
 
     useEffect(() => {
         const refresh = () => setRoutesData(buildRoutesFromConfig(getYesterdayStr()));
@@ -34,6 +37,14 @@ export default function Dashboard() {
     const handleRouteNameChange = useCallback((id: RouteKey, newName: string) => {
         setRoutesData(prev => prev.map(route => route.id === id ? { ...route, name: newName } : route));
     }, []);
+
+    const handleOpenRouteDetail = useCallback((route: RouteData) => {
+        setSelectedRouteKey(route.id);
+    }, []);
+
+    const selectedRouteForDetail = selectedRouteKey
+        ? routesData.find(route => route.id === selectedRouteKey) ?? null
+        : null;
 
     const timeButtons = [
         { label: '7D', days: 7 },
@@ -114,7 +125,13 @@ export default function Dashboard() {
 
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 flex-1 w-full">
                                 {routesData.map(route => (
-                                    <RouteCard key={route.id} route={route} isAdminMode={isAdminMode} onNameChange={handleRouteNameChange} />
+                                    <RouteCard
+                                        key={route.id}
+                                        route={route}
+                                        isAdminMode={isAdminMode}
+                                        onNameChange={handleRouteNameChange}
+                                        onOpenDetail={handleOpenRouteDetail}
+                                    />
                                 ))}
                             </div>
                         </div>
@@ -136,6 +153,13 @@ export default function Dashboard() {
                     </Suspense>
                 )}
             </AnimatePresence>
+
+            <RouteDetailModal
+                route={selectedRouteForDetail}
+                isOpen={selectedRouteForDetail !== null}
+                displayMonth={detailMonth}
+                onClose={() => setSelectedRouteKey(null)}
+            />
         </div>
     );
 }

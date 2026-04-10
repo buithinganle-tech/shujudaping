@@ -7,9 +7,10 @@ type Props = {
     route: RouteData;
     isAdminMode: boolean;
     onNameChange: (id: RouteKey, newName: string) => void;
+    onOpenDetail: (route: RouteData) => void;
 };
 
-export default function RouteCard({ route, isAdminMode, onNameChange }: Props) {
+export default function RouteCard({ route, isAdminMode, onNameChange, onOpenDetail }: Props) {
     const isExpansionWarning = route.needExpansion;
     const borderGlow = isExpansionWarning
         ? 'border-amber-500/40 shadow-[0_0_20px_rgba(251,191,36,0.15)] bg-amber-950/10 hover:shadow-[0_0_30px_rgba(251,191,36,0.3)] hover:border-amber-500/60'
@@ -29,9 +30,14 @@ export default function RouteCard({ route, isAdminMode, onNameChange }: Props) {
     const optimalCostValue = route.energyMetrics.optimalCostPerPassenger === null
         ? '最优 --'
         : `最优 ¥${route.energyMetrics.optimalCostPerPassenger.toFixed(1)}`;
+    const baselineMode = route.energyMetrics.baselineMode;
+    const baselineMonthLabel = route.energyMetrics.baselineMonth ?? '上月';
 
     return (
-        <div className={`backdrop-blur-xl border rounded-xl p-3 flex flex-col transition-all duration-300 relative h-full min-h-[280px] hover:scale-[1.01] cursor-pointer group ${borderGlow}`}>
+        <div
+            className={`backdrop-blur-xl border rounded-xl p-3 flex flex-col transition-all duration-300 relative h-full min-h-[280px] hover:scale-[1.01] cursor-pointer group ${borderGlow}`}
+            onClick={() => onOpenDetail(route)}
+        >
             <div className="relative z-10 flex flex-col h-full">
                 <div className="flex items-center justify-between mb-2">
                     {isAdminMode ? (
@@ -79,9 +85,14 @@ export default function RouteCard({ route, isAdminMode, onNameChange }: Props) {
                                 </span>
                             </div>
                         </div>
-                        {!route.energyMetrics.hasBaseline && (
-                            <div className="mt-2 text-center text-[8px] text-amber-400/70">
-                                缺少上月基准
+                        {baselineMode === 'estimated' && (
+                            <div className="mt-2 text-center text-xs text-amber-500/80">
+                                按 {baselineMonthLabel} 基准估算
+                            </div>
+                        )}
+                        {baselineMode === 'missing' && (
+                            <div className="mt-2 text-center text-slate-500">
+                                缺少当月/上月基准
                             </div>
                         )}
                     </div>
