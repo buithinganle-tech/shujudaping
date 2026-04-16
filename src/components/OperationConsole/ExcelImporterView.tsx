@@ -1,12 +1,17 @@
 ﻿import { AnimatePresence, motion } from 'framer-motion';
 import { useMemo, useState } from 'react';
 import { AlertTriangle, FileSpreadsheet, Trash2, Upload, X } from 'lucide-react';
-import { ROUTE_DEFS, type ParsedImportRow } from '../../utils/excelParser';
+import {
+    ROUTE_DEFS,
+    type ParsedImportDiagnostics,
+    type ParsedImportRow,
+} from '../../utils/excelImportParser';
 import type { ImportHistoryItem } from '../../types/domain';
 
 type ExcelImporterViewProps = {
     isDragging: boolean;
     parsed: ParsedImportRow[] | null;
+    diagnostics: ParsedImportDiagnostics | null;
     fileName: string;
     importing: boolean;
     importResult: string | null;
@@ -63,6 +68,7 @@ export function ExcelImporterView(props: ExcelImporterViewProps) {
     const {
         isDragging,
         parsed,
+        diagnostics,
         fileName,
         importing,
         importResult,
@@ -129,6 +135,47 @@ export function ExcelImporterView(props: ExcelImporterViewProps) {
                         <span>• 解析到 <strong className="text-white">{parsed.length}</strong> 天数据</span>
                         {anomalyCount > 0 && <span className="text-amber-400 flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> {anomalyCount} 处异常（已置0）</span>}
                     </div>
+                    {diagnostics && (
+                        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                            <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 px-4 py-3 text-xs text-gray-300">
+                                <div className="text-[11px] uppercase tracking-[0.24em] text-cyan-300/80">Import Diagnostics</div>
+                                <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                                    <div className="rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2">
+                                        <div className="text-[11px] text-gray-500">成功解析</div>
+                                        <div className="mt-1 text-base font-semibold text-white">{diagnostics.parsedCount} 天</div>
+                                    </div>
+                                    <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2">
+                                        <div className="text-[11px] text-amber-300/80">日期无法识别</div>
+                                        <div className="mt-1 text-base font-semibold text-amber-200">{diagnostics.skippedInvalidDateCount} 行</div>
+                                    </div>
+                                    <div className="rounded-lg border border-slate-500/20 bg-slate-500/5 px-3 py-2">
+                                        <div className="text-[11px] text-slate-400">人数和营收都为 0</div>
+                                        <div className="mt-1 text-base font-semibold text-slate-200">{diagnostics.skippedEmptyRowCount} 行</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-gray-300">
+                                <div className="text-[11px] uppercase tracking-[0.24em] text-gray-500">Reimport Guidance</div>
+                                <p className="mt-3 leading-relaxed text-gray-300">
+                                    导入器现在按纯日期语义解析 Excel 序列日期。若要修正此前缺失或错位的历史数据，请先点击
+                                    <span className="px-1 text-red-300">清空所有记录</span>
+                                    ，再用完整统计表重新导入。
+                                </p>
+                                {diagnostics.samples.length > 0 && (
+                                    <div className="mt-3 flex flex-wrap gap-2">
+                                        {diagnostics.samples.map((sample) => (
+                                            <span
+                                                key={`${sample.reason}-${sample.lineNumber}-${sample.rawDate}`}
+                                                className="rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-[11px] text-gray-400"
+                                            >
+                                                第 {sample.lineNumber} 行 · {sample.rawDate} · {sample.reason === 'invalid-date' ? '日期未识别' : '空行跳过'}
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
                     <div className="overflow-x-auto rounded-xl border border-white/10 max-h-[300px]">
                         <table className="w-full text-xs">
                             <thead className="sticky top-0 z-10">
@@ -173,7 +220,16 @@ export function ExcelImporterView(props: ExcelImporterViewProps) {
                 </div>
             )}
 
-            {parsed && parsed.length === 0 && <p className="text-amber-400 text-sm mt-2">⚠️ 未解析到有效数据，请检查日期格式（如：3月1日）</p>}
+            {parsed && parsed.length === 0 && (
+                <div className="mt-3 rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+                    <p>⚠️ 未解析到有效数据，请检查日期格式或查看导入诊断。</p>
+                    {diagnostics && (
+                        <p className="mt-1 text-xs text-amber-200/80">
+                            日期无法识别 {diagnostics.skippedInvalidDateCount} 行，人数和营收都为 0 的空行 {diagnostics.skippedEmptyRowCount} 行。
+                        </p>
+                    )}
+                </div>
+            )}
             {importResult && <p className={`text-sm mt-3 ${importResult.startsWith('✅') ? 'text-emerald-400' : 'text-amber-400'}`}>{importResult}</p>}
 
             {importHistory.length > 0 && (

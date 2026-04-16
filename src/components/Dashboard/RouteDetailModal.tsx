@@ -1,8 +1,10 @@
 ﻿import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useMemo, useState } from 'react';
 import { buildRouteHeatmapData } from '../../builders/routeHeatmapData';
+import { buildRouteMonthSummary } from '../../builders/routeMonthSummary';
 import { getYesterdayStr } from '../../utils/date';
 import type { RouteData } from '../../types/domain';
+import MonthSummaryPanel from './MonthSummaryPanel';
 import MonthlyHeatmap from './MonthlyHeatmap';
 
 type Props = {
@@ -96,6 +98,10 @@ function RouteDetailModalContent({ route, displayMonth, onClose }: ContentProps)
         return buildRouteHeatmapData(route.id, route.fuelType, activeMonth);
     }, [route.id, route.fuelType, activeMonth]);
 
+    const monthSummary = useMemo(() => {
+        return buildRouteMonthSummary(route.id, route.fuelType, activeMonth);
+    }, [route.id, route.fuelType, activeMonth]);
+
     return (
         <motion.div
             initial={{ opacity: 0 }}
@@ -173,7 +179,16 @@ function RouteDetailModalContent({ route, displayMonth, onClose }: ContentProps)
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-hidden p-5">
-                    {activeTab === 'heatmap' && <MonthlyHeatmap cells={heatmapCells} />}
+                    {activeTab === 'heatmap' && (
+                        <div className="grid h-full min-h-0 grid-cols-1 gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+                            <div className="min-h-0">
+                                <MonthSummaryPanel summary={monthSummary} monthLabel={formatMonthLabel(activeMonth)} />
+                            </div>
+                            <div className="min-h-0">
+                                <MonthlyHeatmap cells={heatmapCells} />
+                            </div>
+                        </div>
+                    )}
                 </div>
             </motion.div>
         </motion.div>

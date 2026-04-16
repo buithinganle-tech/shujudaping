@@ -109,6 +109,11 @@ VITE_SUPABASE_KEY=your_supabase_anon_key
 - `src/config/monthlyEnergy.ts` 是月度能耗基准的过渡期硬编码入口；第一批仅接入花石、湘乡的 2026-03 封账数据，其他线路缺基准时应显示 `--`
 - 能耗基准匹配已升级为“优先级基准匹配”：先查目标月封账值，再降级到上月估算，两者都无才返回 `--`
 - Dashboard 卡片与 Monthly Heatmap Tooltip 都必须只消费 `baselineMode`：`actual` 不提示，`estimated` 用 `text-xs text-amber-500/80`，`missing` 用 `text-slate-500`
+- RouteDetailModal 现在采用“双 builder”协作：热力图继续消费 heatmap cells，月度汇总独立消费 month summary builder
+- 月双轨人均成本必须在 helper 层做除 0 防御：`totalPassengers <= 0` 或月累计 `totalCapacity <= 0` 时直接返回 `null`
+- 路线详情弹层的桌面端主布局固定为“左侧月度汇总 + 右侧热力图”双栏，无需滚动承载主内容
+- 左侧月度汇总面板宽度控制在约 280px，信息卡固定为 2 列 × 3 行，基准提示只出现一次，不在每张小卡内重复
+- 月度汇总面板的 UI 已单独完成，可直接接入路线详情弹层；它固定 280px 左栏、2×3 卡片网格，并与热力图共享同一个月份状态
 
 ## 回归清单
 
@@ -119,3 +124,10 @@ VITE_SUPABASE_KEY=your_supabase_anon_key
 - `/console` 表单派生状态、Excel 导入、历史记录、模板下载
 - `custom_metrics` 读写展示
 - `console-data-updated` 和本地汇总联动
+
+## Excel Import Notes (2026-04)
+
+- Heatmap、月度汇总和路线卡片只消费本地已导入的 `operation_console_records`；修复导入器后，旧的残缺数据不会自动纠正。
+- Excel 日期解析必须按纯日期处理，禁止对序列号日期再手动补 `+8h` 这类时区偏移。
+- 导入器现在返回 `rows + diagnostics`，并在确认导入前展示成功解析、日期无法识别、空行跳过等摘要。
+- 若要修复此前已经导入的 2026-03-01 至 2026-03-04 这类缺失日期，必须先清空本地导入记录，再用完整 Excel 重导。

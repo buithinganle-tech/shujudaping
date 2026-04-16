@@ -1,10 +1,14 @@
-import { useCallback, useState } from 'react';
+﻿import { useCallback, useState } from 'react';
 import { BUS_LINE_CONFIG } from '../../config/dashboard';
-import { CONSOLE_RECORDS_KEY, upsertRecord, purgeDate } from '../../storage/consoleStorage';
+import { CONSOLE_RECORDS_KEY, purgeDate, upsertRecord } from '../../storage/consoleStorage';
 import { DAILY_SUMMARY_PREFIX, writeDailySummary } from '../../storage/dailySummaryStorage';
 import { IMPORT_HISTORY_KEY, loadImportHistory, saveImportHistory } from '../../storage/importHistoryStorage';
 import { downloadTemplate } from '../../utils/excelTemplate';
-import { parseExcelFile, type ParsedImportRow } from '../../utils/excelParser';
+import {
+  parseExcelFile,
+  type ParsedImportDiagnostics,
+  type ParsedImportRow,
+} from '../../utils/excelImportParser';
 import type { ImportHistoryItem, SubmittedRecord } from '../../types/domain';
 import { ExcelImporterView } from './ExcelImporterView';
 
@@ -13,6 +17,7 @@ type ExcelImporterProps = { onImportDone: () => void };
 export function ExcelImporter({ onImportDone }: ExcelImporterProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [parsed, setParsed] = useState<ParsedImportRow[] | null>(null);
+  const [diagnostics, setDiagnostics] = useState<ParsedImportDiagnostics | null>(null);
   const [fileName, setFileName] = useState('');
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<string | null>(null);
@@ -23,10 +28,14 @@ export function ExcelImporter({ onImportDone }: ExcelImporterProps) {
 
   const handleClearAllHistory = useCallback(() => {
     const keys = Object.keys(localStorage);
-    keys.forEach(k => { if (k.startsWith(DAILY_SUMMARY_PREFIX) || k === CONSOLE_RECORDS_KEY || k === IMPORT_HISTORY_KEY) localStorage.removeItem(k); });
+    keys.forEach((key) => {
+      if (key.startsWith(DAILY_SUMMARY_PREFIX) || key === CONSOLE_RECORDS_KEY || key === IMPORT_HISTORY_KEY) {
+        localStorage.removeItem(key);
+      }
+    });
     refreshImportHistory();
     setShowClearModal(false);
-    setImportResult('? ??????????');
+    setImportResult('✅ 已清空全部导入记录，请重新导入完整 Excel。');
     onImportDone();
     window.dispatchEvent(new Event('console-data-updated'));
     window.dispatchEvent(new Event('storage'));
@@ -35,58 +44,142 @@ export function ExcelImporter({ onImportDone }: ExcelImporterProps) {
   const handleFile = useCallback(async (file: File) => {
     setFileName(file.name);
     setImportResult(null);
-    try { setParsed(await parseExcelFile(file)); }
-    catch (error) {
+
+    try {
+      const result = await parseExcelFile(file);
+      setParsed(result.rows);
+      setDiagnostics(result.diagnostics);
+    } catch (error) {
       console.error('Failed to parse uploaded Excel file:', error);
       setParsed(null);
-      setImportResult('?? ??????????????');
+      setDiagnostics(null);
+      setImportResult('⚠️ Excel 解析失败，请检查文件格式后重试。');
     }
   }, []);
 
-  const onDrop = useCallback((e: React.DragEvent) => { e.preventDefault(); setIsDragging(false); const file = e.dataTransfer.files[0]; if (file) handleFile(file); }, [handleFile]);
-  const onFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => { const file = e.target.files?.[0]; if (file) handleFile(file); }, [handleFile]);
+  const onDrop = useCallback((event: React.DragEvent) => {
+    event.preventDefault();
+    setIsDragging(false);
+    const file = event.dataTransfer.files[0];
+    if (file) {
+      void handleFile(file);
+    }
+  }, [handleFile]);
+
+  const onFileSelect = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      void handleFile(file);
+    }
+  }, [handleFile]);
 
   const handleConfirmImport = useCallback(() => {
-    if (!parsed || parsed.length === 0) return;
+    if (!parsed || parsed.length === 0) {
+      return;
+    }
+
     setImporting(true);
     let routeCount = 0;
     const historyItems: ImportHistoryItem[] = [];
+
     for (const row of parsed) {
-      for (const rd of row.routes) {
-        const cfg = BUS_LINE_CONFIG[rd.routeKey];
-        const vCount = cfg.defaultVehicles;
-        const regularCap = vCount * cfg.defaultSeats * cfg.trips * 2;
-        const ot = cfg.overtimeVehicles;
-        const overtimeCap = ot ? ot.count * ot.seats * ot.trips * 2 : 0;
-        const totalCap = regularCap + overtimeCap;
-        const pax = Math.round(rd.passengers);
-        const lr = totalCap > 0 ? Math.round((pax / totalCap) * 100) : 0;
-        const overtimeList = ot ? Array.from({ length: ot.count }, () => ({ seats: ot.seats, trips: ot.trips })) : [];
-        const record: SubmittedRecord = { routeKey: rd.routeKey, routeName: cfg.name, date: row.date, passengerCount: pax, vehicleCount: vCount, seats: cfg.defaultSeats, trips: cfg.trips, totalCapacity: totalCap, revenue: rd.revenue, energyCost: 0, loadRate: lr, overtimeList, notes: 'Excel??', timestamp: new Date().toISOString() };
+      for (const route of row.routes) {
+        const config = BUS_LINE_CONFIG[route.routeKey];
+        const vehicleCount = config.defaultVehicles;
+        const regularCapacity = vehicleCount * config.defaultSeats * config.trips * 2;
+        const overtime = config.overtimeVehicles;
+        const overtimeCapacity = overtime ? overtime.count * overtime.seats * overtime.trips * 2 : 0;
+        const totalCapacity = regularCapacity + overtimeCapacity;
+        const passengerCount = Math.round(route.passengers);
+        const loadRate = totalCapacity > 0 ? Math.round((passengerCount / totalCapacity) * 100) : 0;
+        const overtimeList = overtime
+          ? Array.from({ length: overtime.count }, () => ({ seats: overtime.seats, trips: overtime.trips }))
+          : [];
+
+        const record: SubmittedRecord = {
+          routeKey: route.routeKey,
+          routeName: config.name,
+          date: row.date,
+          passengerCount,
+          vehicleCount,
+          seats: config.defaultSeats,
+          trips: config.trips,
+          totalCapacity,
+          revenue: route.revenue,
+          energyCost: 0,
+          loadRate,
+          overtimeList,
+          notes: 'Excel导入',
+          timestamp: new Date().toISOString(),
+        };
+
         upsertRecord(record);
-        writeDailySummary(row.dateStr, row.totalRevenue, row.totalPassengers);
-        routeCount++;
+        routeCount += 1;
       }
-      historyItems.push({ dateStr: row.dateStr, totalRevenue: row.totalRevenue, totalPassengers: row.totalPassengers, importedAt: new Date().toISOString() });
+
+      writeDailySummary(row.dateStr, row.totalRevenue, row.totalPassengers);
+      historyItems.push({
+        dateStr: row.dateStr,
+        totalRevenue: row.totalRevenue,
+        totalPassengers: row.totalPassengers,
+        importedAt: new Date().toISOString(),
+      });
     }
+
     const existing = loadImportHistory();
-    saveImportHistory([...historyItems, ...existing.filter(h => !historyItems.some(n => n.dateStr === h.dateStr))]);
+    saveImportHistory([
+      ...historyItems,
+      ...existing.filter((item) => !historyItems.some((next) => next.dateStr === item.dateStr)),
+    ]);
     refreshImportHistory();
     setImporting(false);
-    setImportResult(`? ???? ${parsed.length} ? ? ${routeCount} ??????????`);
+    setImportResult(`✅ 已导入 ${parsed.length} 天、共 ${routeCount} 条线路数据。`);
     onImportDone();
   }, [parsed, onImportDone, refreshImportHistory]);
 
   const handleDeleteDate = useCallback((dateStr: string) => {
-    if (!confirm(`????? ${dateStr} ???????
-????????`)) return;
+    if (!confirm(`确定要删除 ${dateStr} 的全部导入数据吗？\n该操作不可恢复。`)) {
+      return;
+    }
+
     purgeDate(dateStr);
-    saveImportHistory(loadImportHistory().filter(h => h.dateStr !== dateStr));
+    saveImportHistory(loadImportHistory().filter((item) => item.dateStr !== dateStr));
     refreshImportHistory();
     onImportDone();
   }, [onImportDone, refreshImportHistory]);
 
-  const anomalyCount = parsed?.reduce((sum, row) => sum + row.routes.filter(route => route.hasAnomaly).length, 0) ?? 0;
+  const anomalyCount = parsed?.reduce((sum, row) => sum + row.routes.filter((route) => route.hasAnomaly).length, 0) ?? 0;
 
-  return <ExcelImporterView isDragging={isDragging} parsed={parsed} fileName={fileName} importing={importing} importResult={importResult} importHistory={importHistory} showClearModal={showClearModal} anomalyCount={anomalyCount} onDownloadTemplate={downloadTemplate} onClearSelection={() => { setParsed(null); setFileName(''); setImportResult(null); }} onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }} onDragLeave={() => setIsDragging(false)} onDrop={onDrop} onFileSelect={onFileSelect} onConfirmImport={handleConfirmImport} onOpenClearModal={() => setShowClearModal(true)} onCloseClearModal={() => setShowClearModal(false)} onConfirmClearAll={handleClearAllHistory} onDeleteDate={handleDeleteDate} />;
+  return (
+    <ExcelImporterView
+      isDragging={isDragging}
+      parsed={parsed}
+      diagnostics={diagnostics}
+      fileName={fileName}
+      importing={importing}
+      importResult={importResult}
+      importHistory={importHistory}
+      showClearModal={showClearModal}
+      anomalyCount={anomalyCount}
+      onDownloadTemplate={downloadTemplate}
+      onClearSelection={() => {
+        setParsed(null);
+        setDiagnostics(null);
+        setFileName('');
+        setImportResult(null);
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={onDrop}
+      onFileSelect={onFileSelect}
+      onConfirmImport={handleConfirmImport}
+      onOpenClearModal={() => setShowClearModal(true)}
+      onCloseClearModal={() => setShowClearModal(false)}
+      onConfirmClearAll={handleClearAllHistory}
+      onDeleteDate={handleDeleteDate}
+    />
+  );
 }

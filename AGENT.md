@@ -138,6 +138,9 @@
 - `custom_metrics` 读写展示
 - `console-data-updated` 联动
 - Dashboard 图表、弹层与懒加载边界
+- RouteDetailModal 的月度汇总与热力图必须共享同一个月份状态，但分层构建：热力图消费 day cells，左侧汇总消费独立 month summary builder
+- 月双轨人均成本的除 0 防御必须在汇总 helper 层完成，UI 只消费 `null` 或合法数值，绝不能自行兜底除法
+- 月度汇总面板 UI 已按 280px 左栏完成，采用 2×3 卡片网格，后续接入时只需要把 month summary builder 结果塞进面板
 
 ## 8. 高价值经验摘要
 
