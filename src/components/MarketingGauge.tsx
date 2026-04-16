@@ -1,14 +1,15 @@
-import ReactECharts from 'echarts-for-react';
+import { memo, useMemo } from 'react';
+import ReactECharts from './EChart';
 import { Megaphone } from 'lucide-react';
 
 interface Props { totalEngagement: number }
 
 const MARKETING_TARGET = 200000; // 抖音营销月度流量目标
 
-export default function MarketingGauge({ totalEngagement }: Props) {
-    const achieveRate = Math.min(Math.round((totalEngagement / MARKETING_TARGET) * 100), 100);
+const MarketingGauge = memo(function MarketingGauge({ totalEngagement }: Props) {
+    const achieveRate = useMemo(() => Math.min(Math.round((totalEngagement / MARKETING_TARGET) * 100), 100), [totalEngagement]);
 
-    const option = {
+    const option = useMemo(() => ({
         backgroundColor: 'transparent',
         series: [
             {
@@ -64,7 +65,7 @@ export default function MarketingGauge({ totalEngagement }: Props) {
                 animationEasing: 'cubicOut',
             }
         ]
-    };
+    }), [achieveRate]);
 
     return (
         <div className="flex flex-col h-full">
@@ -88,4 +89,6 @@ export default function MarketingGauge({ totalEngagement }: Props) {
             </div>
         </div>
     );
-}
+});
+
+export default MarketingGauge;

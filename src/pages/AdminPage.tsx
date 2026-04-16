@@ -1,7 +1,10 @@
-import { useState, useEffect } from 'react'
+﻿import { useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { Link } from 'react-router-dom'
 import { Send, CheckCircle, AlertCircle, ArrowLeft, BarChart2, Loader2, Route, Building2, PlusCircle, Trash2 } from 'lucide-react'
+import { useGlobalMetrics } from '../hooks/useGlobalMetrics'
+import { useAvailableRoutes } from '../hooks/useAvailableRoutes'
+import { useAdminRouteEcho } from '../hooks/useAdminRouteEcho'
 
 // ── 分公司数据录入（原有功能） ─────────────────────────
 const BRANCHES = ['湘潭客运分公司', '易俗河汽车站', '湘乡汽车站', '韶山汽车站', '公交集团']
@@ -74,97 +77,30 @@ export default function AdminPage() {
     const [routeForm, setRouteForm] = useState<RouteFormData>(DEFAULT_ROUTE_FORM)
     const [routeToast, setRouteToast] = useState<ToastState>('idle')
     const [routeErr, setRouteErr] = useState('')
-    const [availableRoutes, setAvailableRoutes] = useState<string[]>([])
     const [newRouteName, setNewRouteName] = useState('')
-    // ── 自定义指标 ──
     const [customMetrics, setCustomMetrics] = useState<{ name: string; value: string }[]>([])
-    // ── 回显状态 ──
-    const [isExistingRecord, setIsExistingRecord] = useState(false)
-    const [isEchoLoading, setIsEchoLoading] = useState(false)
 
-    // 加载已有线路列表
-    useEffect(() => {
-        const fetchRoutes = async () => {
-            const { data } = await supabase.from('route_daily_metrics').select('route_name')
-            if (data) {
-                const unique = [...new Set(data.map((r: any) => r.route_name))]
-                setAvailableRoutes(unique)
-                if (unique.length > 0 && !routeForm.route_name) {
-                    setRouteForm(prev => ({ ...prev, route_name: unique[0] }))
-                }
-            }
-        }
-        fetchRoutes()
-    }, [])
+    const { availableRoutes, setAvailableRoutes } = useAvailableRoutes(setRouteForm)
+    const { isExistingRecord, isEchoLoading } = useAdminRouteEcho({
+        routeForm,
+        newRouteName,
+        setRouteForm,
+        setCustomMetrics,
+    })
+    const {
+        globalDate,
+        globalMetrics,
+        globalToast,
+        handleGlobalChange,
+        handleGlobalDateChange,
+        saveGlobalMetrics,
+        resetGlobalMetrics,
+    } = useGlobalMetrics()
 
-    // ── 核心：选择线路+日期后自动回显已有数据 / 智能模板 ──
-    useEffect(() => {
-        const effectiveRoute = newRouteName.trim() || routeForm.route_name
-        if (!effectiveRoute || !routeForm.record_date) return
-
-        const echoFill = async () => {
-            setIsEchoLoading(true)
-
-            // 1️⃣ 尝试加载当天的记录
-            const { data: exact } = await supabase
-                .from('route_daily_metrics')
-                .select('*')
-                .eq('route_name', effectiveRoute)
-                .eq('record_date', routeForm.record_date)
-                .maybeSingle()
-
-            if (exact) {
-                // ✅ 找到已有记录 → 回填所有字段
-                setRouteForm(prev => ({
-                    ...prev,
-                    revenue: String(exact.revenue ?? ''),
-                    passenger_count: String(exact.passenger_count ?? ''),
-                    energy_cost: String(exact.energy_cost ?? ''),
-                    mileage: String(exact.mileage ?? ''),
-                }))
-                // 回填自定义指标
-                const cm = (exact as any).custom_metrics
-                if (cm && typeof cm === 'object' && Object.keys(cm).length > 0) {
-                    setCustomMetrics(Object.entries(cm).map(([name, value]) => ({ name, value: String(value) })))
-                } else {
-                    setCustomMetrics([])
-                }
-                setIsExistingRecord(true)
-            } else {
-                // ❌ 当天无数据 → 清空数值，但智能加载模板
-                setRouteForm(prev => ({
-                    ...prev,
-                    revenue: '', passenger_count: '', energy_cost: '', mileage: '',
-                }))
-                setIsExistingRecord(false)
-
-                // 2️⃣ 智能模板：从该线路最近一次的记录中提取自定义指标名称
-                const { data: latest } = await supabase
-                    .from('route_daily_metrics')
-                    .select('custom_metrics')
-                    .eq('route_name', effectiveRoute)
-                    .order('record_date', { ascending: false })
-                    .limit(1)
-                    .maybeSingle()
-
-                const latestCm = (latest as any)?.custom_metrics
-                if (latestCm && typeof latestCm === 'object' && Object.keys(latestCm).length > 0) {
-                    // 只复用指标名称，数值留空
-                    setCustomMetrics(Object.keys(latestCm).map(name => ({ name, value: '' })))
-                } else {
-                    setCustomMetrics([])
-                }
-            }
-            setIsEchoLoading(false)
-        }
-
-        echoFill()
-    }, [routeForm.route_name, routeForm.record_date, newRouteName])
-
-    // ── 分公司提交 ──
     const handleBranchSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
-        setBranchToast('loading'); setBranchErr('')
+        setBranchToast('loading')
+        setBranchErr('')
         const payload = {
             branch_name: branchForm.branch_name,
             daily_revenue: Number(branchForm.daily_revenue) || 0,
@@ -180,7 +116,6 @@ export default function AdminPage() {
         else { setBranchToast('success'); setTimeout(() => setBranchToast('idle'), 3000) }
     }
 
-    // ── 线路提交（upsert） ──
     const handleRouteSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
         const routeName = newRouteName.trim() || routeForm.route_name
@@ -208,7 +143,6 @@ export default function AdminPage() {
         if (error) { setRouteErr(error.message); setRouteToast('error') }
         else {
             setRouteToast('success')
-            // 新线路加入列表
             if (!availableRoutes.includes(routeName)) {
                 setAvailableRoutes(prev => [...prev, routeName])
             }
@@ -245,6 +179,46 @@ export default function AdminPage() {
                         <h1 className="text-lg font-bold text-white">湘潭交运集团</h1>
                         <p className="text-xs text-slate-500 tracking-wider">数据填报端 · 各分公司使用</p>
                     </div>
+                </div>
+            </div>
+
+            {/* ════════ 全局核心指标填报区 ════════ */}
+            <div className="w-full max-w-3xl bg-slate-800/40 backdrop-blur-md rounded-2xl border border-slate-700/50 p-6 mb-6 shadow-xl">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-5">
+                    <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                        <BarChart2 className="w-5 h-5 text-cyan-400" /> 指标中心填报
+                    </h2>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                        <div className="flex items-center gap-2 bg-slate-900/40 p-1.5 rounded-lg border border-slate-700/50">
+                            <span className="text-xs text-slate-400 pl-2">正在编辑数据：</span>
+                            <input
+                                type="date"
+                                value={globalDate}
+                                onChange={handleGlobalDateChange}
+                                className="bg-slate-900/80 border border-slate-700/60 rounded-md px-3 py-1.5 text-sm font-medium text-cyan-400 text-center outline-none focus:border-cyan-500/70 shadow-[0_0_10px_rgba(6,182,212,0.1)] focus:shadow-[0_0_15px_rgba(6,182,212,0.3)] transition-all cursor-pointer"
+                            />
+                        </div>
+                        <button type="button" onClick={resetGlobalMetrics} className="text-xs text-slate-400 hover:text-rose-400 transition-colors flex items-center justify-center gap-1 bg-slate-800/50 px-3 py-2 rounded-lg shrink-0">
+                            <Trash2 className="w-3.5 h-3.5" /> 重置当日数据
+                        </button>
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-5">
+                    <InputField label="季度总目标" name="quarterlyTarget" value={globalMetrics.quarterlyTarget} onChange={handleGlobalChange} placeholder="如：20000000" unit="元" />
+                    <InputField label="今日总营收" name="todayRevenue" value={globalMetrics.todayRevenue} onChange={handleGlobalChange} placeholder="如：150000" unit="元" />
+                    <InputField label="今日总人数" name="todayPassengers" value={globalMetrics.todayPassengers} onChange={handleGlobalChange} placeholder="如：5200" unit="人" />
+                    <InputField label="当日票房营收" name="boxOfficeRevenue" value={globalMetrics.boxOfficeRevenue} onChange={handleGlobalChange} placeholder="如：85000" unit="元" />
+                    <InputField label="当日票房人数" name="boxOfficePassengers" value={globalMetrics.boxOfficePassengers} onChange={handleGlobalChange} placeholder="如：3100" unit="人" />
+                    <InputField label="今日总发班数" name="todayDispatch" value={globalMetrics.todayDispatch} onChange={handleGlobalChange} placeholder="如：120" unit="趟" />
+                </div>
+
+                <div className="mt-6 flex justify-end">
+                    <button type="button" onClick={saveGlobalMetrics} disabled={globalToast === 'loading'}
+                        className="flex items-center gap-2 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl transition-all duration-200 text-sm active:scale-95 shadow-lg shadow-cyan-900/20">
+                        {globalToast === 'loading' ? (<><Loader2 className="w-4 h-4 animate-spin" /> 保存中...</>) : globalToast === 'success' ? (<><CheckCircle className="w-4 h-4" /> 已存入本地</>) : (<><Send className="w-4 h-4" /> 保存全局指标</>)}
+                    </button>
                 </div>
             </div>
 
@@ -421,3 +395,7 @@ export default function AdminPage() {
         </div>
     )
 }
+
+
+
+

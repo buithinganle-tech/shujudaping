@@ -27,3 +27,6 @@ dist-ssr
 *.sw?
 
 .vercel
+.claude/worktrees/
+tmp.md
+.vite-temp/

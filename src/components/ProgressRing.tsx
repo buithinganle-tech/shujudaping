@@ -1,17 +1,18 @@
-import ReactECharts from 'echarts-for-react';
+import { memo, useMemo } from 'react';
+import ReactECharts from './EChart';
 import type { CompanyMetric } from '../App';
 
 interface Props {
     data: CompanyMetric[];
 }
 
-export default function ProgressRing({ data }: Props) {
-    const chartData = data.map(d => ({
+const ProgressRing = memo(function ProgressRing({ data }: Props) {
+    const chartData = useMemo(() => data.map(d => ({
         value: d.project_progress,
         name: d.branch_name
-    }));
+    })), [data]);
 
-    const option = {
+    const option = useMemo(() => ({
         backgroundColor: 'transparent',
         tooltip: {
             trigger: 'item',
@@ -56,7 +57,9 @@ export default function ProgressRing({ data }: Props) {
                 animationEasing: 'elasticOut'
             }
         ]
-    };
+    }), [chartData]);
 
     return <ReactECharts option={option} style={{ height: '100%', width: '100%' }} />;
-}
+});
+
+export default ProgressRing;

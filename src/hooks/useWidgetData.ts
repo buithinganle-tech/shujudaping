@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import type { WidgetConfig } from '../types/supabase'
+import type { WidgetConfig, Json, JsonObject } from '../types/supabase'
 
 export interface RouteMetricRow {
     id: string
@@ -10,8 +10,14 @@ export interface RouteMetricRow {
     passenger_count: number
     energy_cost: number
     mileage: number
-    custom_metrics?: Record<string, number>
-    [key: string]: any // allow dynamic metric access
+    custom_metrics?: JsonObject | null
+    [key: string]: Json | number | string | null | undefined // allow dynamic metric access
+}
+
+type DateRangeConfig = {
+    type: 'last_7_days' | 'last_30_days' | 'this_month' | 'last_month' | 'custom' | 'last_month_same_period'
+    start?: string
+    end?: string
 }
 
 export interface WidgetDataResult {
@@ -19,6 +25,61 @@ export interface WidgetDataResult {
     compare: RouteMetricRow[]
     isLoading: boolean
     error: string | null
+}
+
+const WIDGET_KEY_DELIM = '\u0001'
+
+function encodeList(items?: string[]): string {
+    return items && items.length > 0 ? items.join(WIDGET_KEY_DELIM) : ''
+}
+
+function decodeList(value: string): string[] {
+    return value ? value.split(WIDGET_KEY_DELIM) : []
+}
+
+function encodeDateRange(range?: DateRangeConfig): string {
+    if (!range) return ''
+    return [range.type, range.start ?? '', range.end ?? ''].join('|')
+}
+
+function decodeDateRange(value: string): DateRangeConfig | undefined {
+    if (!value) return undefined
+
+    const [type, start, end] = value.split('|')
+    if (!type) return undefined
+
+    return {
+        type: type as DateRangeConfig['type'],
+        start: start || undefined,
+        end: end || undefined,
+    }
+}
+
+function buildWidgetDataKey(config: WidgetConfig | undefined): string {
+    if (!config) return ''
+
+    return [
+        encodeList(config.routes),
+        encodeList(config.compare_routes),
+        encodeDateRange(config.date_range),
+        encodeDateRange(config.compare_date_range),
+    ].join('::')
+}
+
+function decodeWidgetDataKey(key: string): {
+    routes: string[]
+    compareRoutes: string[]
+    dateRange?: DateRangeConfig
+    compareDateRange?: DateRangeConfig
+} {
+    const [routesRaw = '', compareRoutesRaw = '', dateRangeRaw = '', compareDateRangeRaw = ''] = key.split('::')
+
+    return {
+        routes: decodeList(routesRaw),
+        compareRoutes: decodeList(compareRoutesRaw),
+        dateRange: decodeDateRange(dateRangeRaw),
+        compareDateRange: decodeDateRange(compareDateRangeRaw),
+    }
 }
 
 /**
@@ -30,12 +91,17 @@ export function useWidgetData(config: WidgetConfig | undefined): WidgetDataResul
     const [compare, setCompare] = useState<RouteMetricRow[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const widgetDataKey = buildWidgetDataKey(config)
 
     useEffect(() => {
-        if (!config || !config.routes || config.routes.length === 0) {
+        const { routes, compareRoutes, dateRange, compareDateRange } = decodeWidgetDataKey(widgetDataKey)
+
+        if (routes.length === 0) {
             setIsLoading(false)
             return
         }
+
+        let cancelled = false
 
         const fetchData = async () => {
             setIsLoading(true)
@@ -43,13 +109,13 @@ export function useWidgetData(config: WidgetConfig | undefined): WidgetDataResul
 
             try {
                 // ── 计算日期范围 ──
-                const { start, end } = resolveDateRange(config.date_range)
+                const { start, end } = resolveDateRange(dateRange)
 
                 // ── 主数据查询 ──
                 let primaryQuery = supabase
                     .from('route_daily_metrics')
                     .select('*')
-                    .in('route_name', config.routes!)
+                    .in('route_name', routes)
                     .order('record_date', { ascending: true })
 
                 if (start) primaryQuery = primaryQuery.gte('record_date', start)
@@ -57,29 +123,32 @@ export function useWidgetData(config: WidgetConfig | undefined): WidgetDataResul
 
                 const { data: primaryData, error: primaryError } = await primaryQuery
 
+                if (cancelled) return
+
                 if (primaryError) {
                     setError(`主数据查询失败: ${primaryError.message}`)
-                    setIsLoading(false)
                     return
                 }
                 setPrimary(flattenCustomMetrics((primaryData as RouteMetricRow[]) || []))
 
                 // ── 对比数据查询（如果有） ──
-                if (config.compare_routes && config.compare_routes.length > 0) {
-                    const compareRange = config.compare_date_range
-                        ? resolveDateRange(config.compare_date_range)
+                if (compareRoutes.length > 0) {
+                    const compareRange = compareDateRange
+                        ? resolveDateRange(compareDateRange)
                         : { start, end } // 默认用同一时间段
 
                     let compareQuery = supabase
                         .from('route_daily_metrics')
                         .select('*')
-                        .in('route_name', config.compare_routes)
+                        .in('route_name', compareRoutes)
                         .order('record_date', { ascending: true })
 
                     if (compareRange.start) compareQuery = compareQuery.gte('record_date', compareRange.start)
                     if (compareRange.end) compareQuery = compareQuery.lte('record_date', compareRange.end)
 
                     const { data: compareData, error: compareError } = await compareQuery
+
+                    if (cancelled) return
 
                     if (compareError) {
                         setError(`对比数据查询失败: ${compareError.message}`)
@@ -89,28 +158,30 @@ export function useWidgetData(config: WidgetConfig | undefined): WidgetDataResul
                 } else {
                     setCompare([])
                 }
-            } catch (err: any) {
-                setError(err.message || '未知查询错误')
+            } catch (err: unknown) {
+                if (cancelled) return
+                const message = err instanceof Error ? err.message : '未知查询错误';
+                setError(message)
             } finally {
-                setIsLoading(false)
+                if (!cancelled) {
+                    setIsLoading(false)
+                }
             }
         }
 
-        fetchData()
-    }, [
-        // 只在配置核心字段变化时重查
-        JSON.stringify(config?.routes),
-        JSON.stringify(config?.compare_routes),
-        JSON.stringify(config?.date_range),
-        JSON.stringify(config?.compare_date_range),
-    ])
+        void fetchData()
+
+        return () => {
+            cancelled = true
+        }
+    }, [widgetDataKey])
 
     return { primary, compare, isLoading, error }
 }
 
 // ── 工具函数：将 date_range 配置解析为起止日期字符串 ──
 function resolveDateRange(
-    range?: { type: string; start?: string; end?: string }
+    range?: DateRangeConfig
 ): { start: string | null; end: string | null } {
     if (!range) return { start: null, end: null }
 
@@ -158,7 +229,7 @@ function resolveDateRange(
  */
 function flattenCustomMetrics(rows: RouteMetricRow[]): RouteMetricRow[] {
     return rows.map(row => {
-        if (!row.custom_metrics || typeof row.custom_metrics !== 'object') return row
+        if (!row.custom_metrics || typeof row.custom_metrics !== 'object' || Array.isArray(row.custom_metrics)) return row
         return { ...row, ...row.custom_metrics }
     })
 }
