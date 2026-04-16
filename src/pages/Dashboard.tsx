@@ -1,7 +1,6 @@
 ﻿import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Lock, Unlock, Plus } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
-import AddWidgetModal from '../components/AddWidgetModal';
 import HeaderCards from '../components/Dashboard/HeaderCards';
 import Ticker from '../components/Dashboard/Ticker';
 import RouteCard from '../components/Dashboard/RouteCard';
@@ -14,6 +13,7 @@ import { getYesterdayStr } from '../utils/date';
 import type { RouteData, RouteKey } from '../types/domain';
 
 const ExpandedChart = lazy(() => import('../components/Dashboard/ExpandedChart'));
+const AddWidgetModal = lazy(() => import('../components/AddWidgetModal'));
 
 export default function Dashboard() {
     const [isAdminMode, setIsAdminMode] = useState(false);
@@ -80,11 +80,13 @@ export default function Dashboard() {
                 </div>
 
                 {isAdminMode && (
-                    <AddWidgetModal
-                        isOpen={isAddModalOpen}
-                        onClose={() => setIsAddModalOpen(false)}
-                        nextOrder={100}
-                    />
+                    <Suspense fallback={<RouteFallback label="Loading admin tools..." variant="overlay" />}>
+                        <AddWidgetModal
+                            isOpen={isAddModalOpen}
+                            onClose={() => setIsAddModalOpen(false)}
+                            nextOrder={100}
+                        />
+                    </Suspense>
                 )}
 
                 <div className="max-w-[1920px] mx-auto min-h-full flex flex-col p-4 pt-16 lg:pt-4">
