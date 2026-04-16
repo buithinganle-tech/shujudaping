@@ -21,14 +21,6 @@ export default defineConfig({
             return
           }
 
-          if (
-            id.includes('/node_modules/react/') ||
-            id.includes('/node_modules/react-dom/') ||
-            id.includes('/node_modules/react-router-dom/')
-          ) {
-            return 'react-core'
-          }
-
           if (id.includes('/node_modules/echarts/') || id.includes('/node_modules/echarts-for-react/')) {
             return 'charts'
           }
@@ -44,8 +36,6 @@ export default defineConfig({
           if (id.includes('/node_modules/@supabase/')) {
             return 'supabase'
           }
-
-          return 'vendor'
         },
       },
     },
